@@ -1,0 +1,143 @@
+name: Sync Upstream
+
+on:
+  schedule:
+    # Check upstream SharkyWoA/SharkyWoA-sheng every 6 hours (minute 17 to avoid top-of-hour spikes)
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      sync_tags:
+        description: 'Also sync upstream tags (only when release-ci.yml is disabled)'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+  issues: write
+  actions: read
+
+concurrency:
+  group: sync-upstream-main
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout fork main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          # If upstream modifies .github/workflows/*, the default GITHUB_TOKEN cannot push workflow changes.
+          # Add a PAT with `repo` + `workflow` scopes as repo secret `SYNC_TOKEN` for fully unattended sync.
+          token: ${{ secrets.SYNC_TOKEN || github.token }}
+
+      - name: Sync main branch and tags from SharkyWoA/SharkyWoA-sheng
+        env:
+          GH_TOKEN: ${{ secrets.SYNC_TOKEN || github.token }}
+          HAS_SYNC_TOKEN: ${{ secrets.SYNC_TOKEN != '' }}
+          UPSTREAM_REPO: SharkyWoA/SharkyWoA-sheng
+          FORK_REPO: ${{ github.repository }}
+          SYNC_TAGS: ${{ github.event_name != 'workflow_dispatch' || inputs.sync_tags }}
+        run: |
+          set -euo pipefail
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git remote remove upstream 2>/dev/null || true
+          git remote add upstream "https://github.com/${UPSTREAM_REPO}.git"
+          git fetch --prune upstream main
+          git fetch upstream --tags --no-recurse-submodules
+
+          UPSTREAM_SHA="$(git rev-parse upstream/main)"
+          UPSTREAM_SHORT="${UPSTREAM_SHA:0:7}"
+          FORK_SHA="$(git rev-parse HEAD)"
+
+          open_or_comment_issue() {
+            local title="$1"
+            local body="$2"
+            local existing
+            existing="$(gh issue list -R "$FORK_REPO" --state open --search "in:title \"${title}\"" --json number --jq '.[0].number // empty' 2>/dev/null || true)"
+            if [ -n "$existing" ]; then
+              gh issue comment "$existing" -R "$FORK_REPO" --body "$body" || true
+            else
+              gh issue create -R "$FORK_REPO" --title "$title" --body "$body" || true
+            fi
+          }
+
+          BRANCH_STATUS="already up to date"
+          if git merge-base --is-ancestor upstream/main HEAD; then
+            echo "main is already up to date with ${UPSTREAM_REPO}:main (${UPSTREAM_SHORT})."
+          else
+            echo "Syncing ${FORK_REPO}:main with ${UPSTREAM_REPO}:main (${UPSTREAM_SHORT})..."
+            SYNC_OK=false
+            ERR_LOG=""
+
+            # 1) Prefer GitHub's native merge-upstream API
+            if API_OUT="$(gh api -X POST "repos/${FORK_REPO}/merge-upstream" -f branch=main 2>&1)"; then
+              echo "merge-upstream API succeeded: ${API_OUT}"
+              git fetch origin main
+              git reset --hard origin/main
+              SYNC_OK=true
+              BRANCH_STATUS="synced via merge-upstream API to ${UPSTREAM_SHORT}"
+            else
+              echo "merge-upstream API failed (${API_OUT}); trying git merge fallback..."
+              ERR_LOG="${API_OUT}"
+              if git merge --no-edit -m "chore: sync upstream ${UPSTREAM_REPO} (${UPSTREAM_SHORT}) [skip ci]" upstream/main; then
+                if PUSH_OUT="$(git push origin main 2>&1)"; then
+                  echo "git merge + push succeeded."
+                  SYNC_OK=true
+                  BRANCH_STATUS="synced via git merge to ${UPSTREAM_SHORT}"
+                else
+                  echo "git push failed: ${PUSH_OUT}"
+                  ERR_LOG="${PUSH_OUT}"
+                fi
+              else
+                ERR_LOG="git merge conflict against ${UPSTREAM_REPO}:main (${UPSTREAM_SHORT})"
+                git merge --abort || true
+              fi
+            fi
+
+            if [ "$SYNC_OK" != "true" ]; then
+              HINT=""
+              if git diff --name-only "${FORK_SHA}...${UPSTREAM_SHA}" | grep -q '^\.github/workflows/' && [ "$HAS_SYNC_TOKEN" != "true" ]; then
+                HINT=$'\n\n检测到上游修改了 `.github/workflows/*`，默认 `GITHUB_TOKEN` 无 `workflow` 权限。请在仓库 Settings → Secrets and variables → Actions 中添加带有 `repo` 和 `workflow` 权限的 PAT，命名为 `SYNC_TOKEN`（与 `wt-5783/Bennu` 保持一致）。'
+              fi
+              BODY="自动同步上游 \`${UPSTREAM_REPO}:main\`（\`${UPSTREAM_SHORT}\`）失败。${HINT}"$'\n\n```\n'"${ERR_LOG}"$'\n```'
+              open_or_comment_issue "Upstream sync failed for ${UPSTREAM_REPO}" "$BODY"
+              exit 1
+            fi
+          fi
+
+          TAGS_STATUS="skipped"
+          if [ "$SYNC_TAGS" = "true" ]; then
+            REL_STATE="$(gh api "repos/${FORK_REPO}/actions/workflows/release-ci.yml" --jq '.state' 2>/dev/null || echo 'unknown')"
+            if [ "$REL_STATE" = "active" ]; then
+              echo "Skipping tag sync because release-ci.yml is active on this fork."
+              TAGS_STATUS="skipped (release-ci.yml active)"
+            else
+              git ls-remote --tags --refs origin | awk '{print $2}' | sed 's#^refs/tags/##' | sort -u > /tmp/origin_tags.txt
+              git ls-remote --tags --refs upstream | awk '{print $2}' | sed 's#^refs/tags/##' | sort -u > /tmp/upstream_tags.txt
+              MISSING_TAGS="$(comm -23 /tmp/upstream_tags.txt /tmp/origin_tags.txt || true)"
+              if [ -n "$MISSING_TAGS" ]; then
+                TAG_COUNT="$(printf '%s\n' "$MISSING_TAGS" | wc -l | tr -d ' ')"
+                echo "Pushing ${TAG_COUNT} missing upstream tag(s)..."
+                # Push in batches to avoid command-line limits
+                printf '%s\n' "$MISSING_TAGS" | awk '{print "refs/tags/" $0 ":refs/tags/" $0}' | xargs -r -n 20 git push origin
+                TAGS_STATUS="pushed ${TAG_COUNT} new tag(s)"
+              else
+                echo "All upstream tags are already present."
+                TAGS_STATUS="already up to date"
+              fi
+            fi
+          fi
+
+          {
+            echo "### Upstream Sync Summary"
+            echo "- **Upstream**: \`${UPSTREAM_REPO}:main\` (\`${UPSTREAM_SHORT}\`)"
+            echo "- **Branch**: ${BRANCH_STATUS}"
+            echo "- **Tags**: ${TAGS_STATUS}"
+          } >> "$GITHUB_STEP_SUMMARY"
