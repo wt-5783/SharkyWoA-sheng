@@ -125,9 +125,13 @@ jobs:
               if [ -n "$MISSING_TAGS" ]; then
                 TAG_COUNT="$(printf '%s\n' "$MISSING_TAGS" | wc -l | tr -d ' ')"
                 echo "Pushing ${TAG_COUNT} missing upstream tag(s)..."
-                # Push in batches to avoid command-line limits
-                printf '%s\n' "$MISSING_TAGS" | awk '{print "refs/tags/" $0 ":refs/tags/" $0}' | xargs -r -n 20 git push origin
-                TAGS_STATUS="pushed ${TAG_COUNT} new tag(s)"
+                if TAG_OUT="$(printf '%s\n' "$MISSING_TAGS" | awk '{print "refs/tags/" $0 ":refs/tags/" $0}' | xargs -r -n 20 git push origin 2>&1)"; then
+                  echo "$TAG_OUT"
+                  TAGS_STATUS="pushed ${TAG_COUNT} new tag(s)"
+                else
+                  echo "::warning::Some tags could not be pushed (configure SYNC_TOKEN with repo+workflow scopes to sync tags touching workflow files): ${TAG_OUT}"
+                  TAGS_STATUS="partially synced (configure SYNC_TOKEN for workflow-touching tags)"
+                fi
               else
                 echo "All upstream tags are already present."
                 TAGS_STATUS="already up to date"
