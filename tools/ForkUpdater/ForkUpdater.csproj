@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>WOA-Update</AssemblyName>
+    <RootNamespace>ShengForkUpdater</RootNamespace>
+    <TargetFramework>net8.0-windows10.0.22621.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.19041.0</TargetPlatformMinVersion>
+    <ApplicationManifest>Updater.manifest</ApplicationManifest>
+    <Platforms>ARM64;x64</Platforms>
+    <RuntimeIdentifiers>win-arm64;win-x64</RuntimeIdentifiers>
+    <UseRidGraph>true</UseRidGraph>
+    <UseWinUI>true</UseWinUI>
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <SelfContained>true</SelfContained>
+    <EnableMsixTooling>true</EnableMsixTooling>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <PublishTrimmed>false</PublishTrimmed>
+    <DebugType>none</DebugType>
+    <DefineConstants Condition="'$(Platform)' == 'x64'">$(DefineConstants);PREVIEW</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="tests/**/*.cs"/>
+    <Content Remove="tests/**"/>
+    <None Remove="tests/**"/>
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.6.250205002"/>
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.1742"/>
+  </ItemGroup>
+</Project>

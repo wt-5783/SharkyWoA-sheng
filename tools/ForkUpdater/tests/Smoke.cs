@@ -1,7 +1,7 @@
 using System;
 using System.IO;
 using System.Text;
-using System.Windows.Forms;
+
 
 class Smoke {
     static void Check(bool ok, string label) {
@@ -36,9 +36,6 @@ class Smoke {
             Updater.Record(b,0,temp);
             Check(File.ReadAllLines(temp)[0]==b.Tag,"success advances version");
         } finally { File.Delete(temp); }
-        using(var form=new UpdateForm(a,b,false)) {
-            form.CreateControl();
-            Check(form.CancelButton!=null && form.AcceptButton==null,"no default install action");
-        }
+        Check(Updater.Flags.IndexOf("-UpdateUefi",StringComparison.OrdinalIgnoreCase)<0,"never opt into UEFI flashing");
     }
 }

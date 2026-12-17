@@ -64,15 +64,45 @@ jobs:
           python scripts/build_all_drivers.py --with-tools --wdk-root "$RUNNER_TEMP/wdk/c" \
             --cert-dir "$cert" --dist-dir "$RUNNER_TEMP/smoke"
 
+  fork-updater:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Test update policy and build WinUI 3 for ARM64
+        run: |
+          dotnet new globaljson --sdk-version 8.0.100 --roll-forward latestFeature
+          ./tools/ForkUpdater/build.ps1 -Test -OutputDir "$env:RUNNER_TEMP/ForkUpdater"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WOA-Update-arm64
+          path: ${{ runner.temp }}/ForkUpdater/
+          retention-days: 5
+          if-no-files-found: error
+      - name: Render WinUI update states on Windows
+        if: github.event_name == 'workflow_dispatch'
+        continue-on-error: true
+        run: |
+          $out = "$env:RUNNER_TEMP/Preview"
+          ./tools/ForkUpdater/build.ps1 -Arch x64 -OutputDir $out
+          $env:WOA_PREVIEW = "$env:RUNNER_TEMP/Images"
+          New-Item -ItemType Directory -Path $env:WOA_PREVIEW | Out-Null
+          $app = Start-Process "$out/WOA-Update.exe" -PassThru
+          if (!$app.WaitForExit(30000)) { $app.Kill(); throw 'Preview timed out' }
+          if ($app.ExitCode) { throw "Preview failed: $($app.ExitCode)" }
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: WOA-Update-preview
+          path: ${{ runner.temp }}/Images/
+          retention-days: 2
+
   verify-windows-bat:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-
-      - name: Compile and smoke-test the fork update checker
-        shell: pwsh
-        run: |
-          & ./tools/ForkUpdater/build.ps1 -Test -OutputDir "$env:RUNNER_TEMP/ForkUpdater"
 
       - name: Checkout NovatekTouch submodule for pen & tray tool verification
         shell: pwsh

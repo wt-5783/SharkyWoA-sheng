@@ -1,21 +1,17 @@
 param(
     [switch]$Test,
-    [string]$OutputDir = "$PSScriptRoot\bin"
+    [ValidateSet('arm64','x64')][string]$Arch = 'arm64',
+    [string]$OutputDir = "$PSScriptRoot\bin\publish"
 )
 $ErrorActionPreference = 'Stop'
-$csc = "$env:windir\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-$native = "$env:windir\Microsoft.NET\FrameworkArm64\v4.0.30319\csc.exe"
-if (Test-Path $native) { $csc = $native }
-New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
-$common = @('/nologo', '/codepage:65001', '/optimize+', '/platform:anycpu',
-    '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll', '/r:System.Net.Http.dll',
-    '/r:System.Runtime.Serialization.dll', '/r:System.IO.Compression.dll',
-    '/r:System.IO.Compression.FileSystem.dll', "$PSScriptRoot\Updater.cs", "$PSScriptRoot\Release.cs")
-& $csc /target:winexe "/win32manifest:$PSScriptRoot\Updater.manifest" "/out:$OutputDir\WOA-Update.exe" @common
-if ($LASTEXITCODE) { throw 'Checker compilation failed' }
 if ($Test) {
-    & $csc /target:exe /main:Smoke "/out:$OutputDir\Smoke.exe" @common "$PSScriptRoot\tests\Smoke.cs"
-    if ($LASTEXITCODE) { throw 'Test compilation failed' }
-    & "$OutputDir\Smoke.exe"
-    if ($LASTEXITCODE) { throw 'Updater checks failed' }
+    dotnet run --project "$PSScriptRoot\tests\Checks.csproj" -c Release
+    if ($LASTEXITCODE) { throw 'Update policy checks failed' }
 }
+$platform = if ($Arch -eq 'arm64') { 'ARM64' } else { 'x64' }
+dotnet publish "$PSScriptRoot\ForkUpdater.csproj" -c Release -r "win-$Arch" "-p:Platform=$platform" -o $OutputDir
+if ($LASTEXITCODE) { throw 'WinUI 3 publish failed' }
+$exe = Join-Path $OutputDir 'WOA-Update.exe'
+$pe = [IO.File]::ReadAllBytes($exe)
+$expected = if ($Arch -eq 'arm64') { 0xaa64 } else { 0x8664 }
+if ([BitConverter]::ToUInt16($pe, [BitConverter]::ToInt32($pe,60)+4) -ne $expected) { throw "Unexpected architecture" }
