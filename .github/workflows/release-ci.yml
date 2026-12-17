@@ -292,6 +292,12 @@ jobs:
             --pen-dir inputs/pen --notes-zh="$NOTES_ZH" --notes-en="$NOTES_EN" "${extra[@]}"
           (cd release && sha256sum --check ./*.zip.sha256)
           if [[ "$PUBLISH" == true ]]; then
+            # Sign the checksum line including its tag-specific filename. The
+            # tablet verifies it with the pinned fork public key before elevation.
+            manifest="release/SharkyWoA-sheng-installer-$TAG.zip.sha256"
+            openssl dgst -sha256 -sign "$cert/winsheng_test.key" -out "$manifest.sig" "$manifest"
+            openssl x509 -in "$cert/winsheng_test.pem" -pubkey -noout > "$cert/public.pem"
+            openssl dgst -sha256 -verify "$cert/public.pem" -signature "$manifest.sig" "$manifest"
             {
               echo
               echo "### Build / 构建信息"
@@ -317,4 +323,4 @@ jobs:
           flags=()
           if [[ "$DRAFT" == true ]]; then flags+=(--draft); fi
           gh release create "$TAG" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$TAG" \
-            --notes-file release/release-notes.md "${flags[@]}" release/*.zip release/*.zip.sha256
+            --notes-file release/release-notes.md "${flags[@]}" release/*.zip release/*.zip.sha256 release/*.zip.sha256.sig

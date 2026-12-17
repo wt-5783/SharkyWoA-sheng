@@ -69,6 +69,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Compile and smoke-test the fork update checker
+        shell: pwsh
+        run: |
+          & ./tools/ForkUpdater/build.ps1 -Test -OutputDir "$env:RUNNER_TEMP/ForkUpdater"
+
       - name: Checkout NovatekTouch submodule for pen & tray tool verification
         shell: pwsh
         run: |
