@@ -11,10 +11,10 @@ $common = @('/nologo', '/codepage:65001', '/optimize+', '/platform:anycpu',
     '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll', '/r:System.Net.Http.dll',
     '/r:System.Runtime.Serialization.dll', '/r:System.IO.Compression.dll',
     '/r:System.IO.Compression.FileSystem.dll', "$PSScriptRoot\Updater.cs", "$PSScriptRoot\Release.cs")
-& $csc @common /target:winexe "/win32manifest:$PSScriptRoot\Updater.manifest" "/out:$OutputDir\WOA-Update.exe"
+& $csc /target:winexe "/win32manifest:$PSScriptRoot\Updater.manifest" "/out:$OutputDir\WOA-Update.exe" @common
 if ($LASTEXITCODE) { throw 'Checker compilation failed' }
 if ($Test) {
-    & $csc @common /target:exe /main:Smoke "/out:$OutputDir\Smoke.exe" "$PSScriptRoot\tests\Smoke.cs"
+    & $csc /target:exe /main:Smoke "/out:$OutputDir\Smoke.exe" @common "$PSScriptRoot\tests\Smoke.cs"
     if ($LASTEXITCODE) { throw 'Test compilation failed' }
     & "$OutputDir\Smoke.exe"
     if ($LASTEXITCODE) { throw 'Updater checks failed' }
