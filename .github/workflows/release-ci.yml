@@ -1,4 +1,5 @@
 name: Release packaging
+run-name: Build ${{ inputs.tag }} from ${{ github.ref_name }}
 
 on:
   workflow_dispatch:
@@ -15,11 +16,9 @@ on:
         description: Keep the release in draft
         type: boolean
         default: true
-      base_blobs_tag:
-        description: Release containing static firmware and vendor files
+      upstream_sha:
+        description: Full upstream commit for automated releases
         type: string
-        default: v1.9.2
-        required: true
       rebuild_uefi:
         description: Rebuild all three memory variants
         type: boolean
@@ -30,8 +29,10 @@ on:
       notes_en:
         description: English release notes
         type: string
-  push:
-    tags: ['v*']
+
+concurrency:
+  group: fork-release
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -39,7 +40,9 @@ permissions:
 jobs:
   adreno740:
     uses: ./.github/workflows/adreno740-ci.yml
-    secrets: inherit
+
+  verify-scripts:
+    uses: ./.github/workflows/scripts-ci.yml
 
   build-modular-drivers-and-tools:
     runs-on: ubuntu-24.04
@@ -119,7 +122,7 @@ jobs:
           if-no-files-found: error
 
   build-uefi:
-    if: github.event_name == 'push' || inputs.rebuild_uefi
+    if: inputs.rebuild_uefi
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -138,36 +141,46 @@ jobs:
           if-no-files-found: error
 
   assemble-and-release:
-    needs: [adreno740, build-modular-drivers-and-tools, build-qcomiris-mft, build-winui3-and-pentools, build-uefi]
+    needs: [adreno740, verify-scripts, build-modular-drivers-and-tools, build-qcomiris-mft, build-winui3-and-pentools, build-uefi]
     if: >-
       !cancelled() &&
+      github.ref == 'refs/heads/main' &&
+      needs.verify-scripts.result == 'success' &&
       needs.adreno740.result == 'success' &&
       needs.build-modular-drivers-and-tools.result == 'success' &&
       needs.build-qcomiris-mft.result == 'success' &&
       needs.build-winui3-and-pentools.result == 'success' &&
       (needs.build-uefi.result == 'success' ||
-       (github.event_name == 'workflow_dispatch' && !inputs.rebuild_uefi && needs.build-uefi.result == 'skipped'))
+       (!inputs.rebuild_uefi && needs.build-uefi.result == 'skipped'))
     runs-on: ubuntu-24.04
+    environment: fork-release
     permissions:
       contents: write
     env:
-      TAG: ${{ inputs.tag || github.ref_name }}
-      BASE_TAG: ${{ inputs.base_blobs_tag || 'v1.9.2' }}
-      PUBLISH: ${{ github.event_name == 'push' || inputs.publish_release }}
-      DRAFT: ${{ github.event_name == 'push' || inputs.draft }}
+      TAG: ${{ inputs.tag }}
+      UPSTREAM_SHA: ${{ inputs.upstream_sha }}
+      BASE_TAG: v1.9.2
+      BASE_SHA256: 30bd234fc6a14093992992932b26cb3cff9d61a4444bddb79ebdfcaa3a377970
+      FORK_CERT_SHA256: d80f46bbff2976a40fd1d0e18fa3a2f94f3e4f1519870b59466ba272646713b6
+      PUBLISH: ${{ inputs.publish_release }}
+      DRAFT: ${{ inputs.draft }}
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
-          token: ${{ secrets.SUBMODULES_TOKEN || github.token }}
+          fetch-depth: 0
           persist-credentials: false
-      - name: Download only the selected base installer
+      - name: Validate release target and fetch the pinned firmware base
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           [[ "$TAG" =~ ^v[0-9][A-Za-z0-9._+-]*$ && "$BASE_TAG" =~ ^v[0-9][A-Za-z0-9._+-]*$ ]]
           git check-ref-format "refs/tags/$TAG"
-          if [[ "$PUBLISH" == true && "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+          if [[ -n "$UPSTREAM_SHA" ]]; then
+            [[ "$UPSTREAM_SHA" =~ ^[0-9a-f]{40}$ && "$TAG" == *"-wt.${UPSTREAM_SHA:0:12}" ]]
+            git merge-base --is-ancestor "$UPSTREAM_SHA" "$GITHUB_SHA"
+          fi
+          if [[ "$PUBLISH" == true ]]; then
             # gh release create ignores --target for an existing tag.
             if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" > "$RUNNER_TEMP/tag.json" 2>"$RUNNER_TEMP/tag-error"; then
               target=$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$TAG" --jq .sha)
@@ -178,7 +191,19 @@ jobs:
           fi
           sudo apt-get update
           sudo apt-get install -y osslsigncode
-          gh release download "$BASE_TAG" --pattern "SharkyWoA-sheng-installer-$BASE_TAG.zip" --output "$RUNNER_TEMP/base.zip"
+          file="SharkyWoA-sheng-installer-$BASE_TAG.zip"
+          base="$RUNNER_TEMP/$file"
+          # Keep the original firmware in a private draft on this fork. Bootstrap
+          # from the upstream asset if the mirror has not been populated yet.
+          if ! gh release download "$BASE_TAG" -R "$GITHUB_REPOSITORY" -p "$file" -O "$base"; then
+            gh release download "$BASE_TAG" -R SharkyWoA/SharkyWoA-sheng -p "$file" -O "$base" --clobber
+            echo "$BASE_SHA256  $base" | sha256sum -c -
+            if [[ "$PUBLISH" == true ]] && [[ "$(gh release view "$BASE_TAG" -R "$GITHUB_REPOSITORY" --json isDraft -q .isDraft)" == true ]]; then
+              gh release upload "$BASE_TAG" -R "$GITHUB_REPOSITORY" "$base"
+            fi
+          fi
+          echo "$BASE_SHA256  $base" | sha256sum -c -
+          mv "$base" "$RUNNER_TEMP/base.zip"
       - uses: actions/download-artifact@v4
         with:
           name: adreno740-arm64
@@ -230,8 +255,8 @@ jobs:
           path: inputs/uefi
       - name: Sign, verify and package
         env:
-          CERT_B64: ${{ (github.event_name == 'push' || inputs.publish_release) && secrets.WINSHENG_SIGN_CERT_PEM || '' }}
-          KEY_B64: ${{ (github.event_name == 'push' || inputs.publish_release) && secrets.WINSHENG_SIGN_KEY_PEM || '' }}
+          CERT_B64: ${{ inputs.publish_release && secrets.WINSHENG_SIGN_CERT_PEM || '' }}
+          KEY_B64: ${{ inputs.publish_release && secrets.WINSHENG_SIGN_KEY_PEM || '' }}
           NOTES_ZH: ${{ inputs.notes_zh }}
           NOTES_EN: ${{ inputs.notes_en }}
           REBUILT: ${{ needs.build-uefi.result }}
@@ -247,7 +272,10 @@ jobs:
             fi
             printf '%s' "$CERT_B64" | base64 --decode > "$cert/winsheng_test.pem"
             printf '%s' "$KEY_B64" | base64 --decode > "$cert/winsheng_test.key"
-            expected=993b12a0dda81fa6da064d64409584b06b8b68f1af5a3d2a8f2fdc6a3541f497
+            expected="$FORK_CERT_SHA256"
+            openssl x509 -in "$cert/winsheng_test.pem" -checkend 0 -noout
+            NOTES_ZH="wt-5783 社区构建，使用本仓库的独立测试证书。安装时会启用测试签名并信任该证书。 ${NOTES_ZH}"
+            NOTES_EN="Unofficial wt-5783 build. Installation enables test signing and trusts this fork's test certificate. ${NOTES_EN}"
           elif [[ "$PUBLISH" == false ]]; then
             expected=$(python3 -c 'from pathlib import Path; import sys; from scripts.release_signing import Signer; print(Signer(Path(sys.argv[1]), generate=True).sha256)' "$cert")
           else
@@ -263,6 +291,18 @@ jobs:
             --adreno-dir inputs/adreno --iris-mft-dir inputs/iris --winui3-dir inputs/ui \
             --pen-dir inputs/pen --notes-zh="$NOTES_ZH" --notes-en="$NOTES_EN" "${extra[@]}"
           (cd release && sha256sum --check ./*.zip.sha256)
+          if [[ "$PUBLISH" == true ]]; then
+            {
+              echo
+              echo "### Build / 构建信息"
+              echo "- [Fork commit](https://github.com/$GITHUB_REPOSITORY/commit/$GITHUB_SHA)"
+              if [[ -n "$UPSTREAM_SHA" ]]; then
+                echo "- [SharkyWoA upstream](https://github.com/SharkyWoA/SharkyWoA-sheng/commit/$UPSTREAM_SHA)"
+              fi
+              echo "- [Firmware base](https://github.com/SharkyWoA/SharkyWoA-sheng/releases/tag/$BASE_TAG)"
+              echo "- Certificate SHA-256: \`$expected\`"
+            } >> release/release-notes.md
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: verified-installer
@@ -270,11 +310,11 @@ jobs:
           if-no-files-found: error
           compression-level: 0
       - name: Create release at the built commit
-        if: github.event_name == 'push' || inputs.publish_release
+        if: inputs.publish_release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           flags=()
           if [[ "$DRAFT" == true ]]; then flags+=(--draft); fi
-          gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" \
+          gh release create "$TAG" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$TAG" \
             --notes-file release/release-notes.md "${flags[@]}" release/*.zip release/*.zip.sha256

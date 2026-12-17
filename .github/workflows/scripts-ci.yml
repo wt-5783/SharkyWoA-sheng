@@ -39,6 +39,7 @@ on:
       - 'tools/**'
       - 'uefi/UEFI-sheng'
   workflow_dispatch:
+  workflow_call:
 
 jobs:
   release-tests:
