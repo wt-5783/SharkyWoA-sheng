@@ -32,6 +32,10 @@ public sealed partial class MainWindow
     async Task Save(string dir,string name,ElementTheme theme)
     {
         Root.RequestedTheme=theme;
+        // RenderTargetBitmap omits the compositor's Mica backdrop.
+        Root.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(
+            theme == ElementTheme.Dark ? Windows.UI.Color.FromArgb(255,32,32,32)
+                                       : Windows.UI.Color.FromArgb(255,243,243,243));
         await Task.Delay(1000);
         var bmp = new RenderTargetBitmap();
         await bmp.RenderAsync(Root);
