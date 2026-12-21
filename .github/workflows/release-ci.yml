@@ -23,6 +23,10 @@ on:
         description: Rebuild all three memory variants
         type: boolean
         default: true
+      rebuild_adreno:
+        description: Rebuild Adreno 740 KMD and UMDs (false reuses base_blobs_tag)
+        type: boolean
+        default: true
       notes_zh:
         description: 中文更新说明
         type: string
@@ -39,6 +43,7 @@ permissions:
 
 jobs:
   adreno740:
+    if: inputs.rebuild_adreno
     uses: ./.github/workflows/adreno740-ci.yml
 
   verify-scripts:
@@ -52,12 +57,12 @@ jobs:
           submodules: recursive
           token: ${{ secrets.SUBMODULES_TOKEN || github.token }}
           persist-credentials: false
-      - name: Install Clang and the same ARM64 WDK and SDK as Adreno
-        run: bash .github/scripts/install_arm64_kit.sh
+      - uses: ./.github/scripts/arm64-kit
       - name: Cross-compile 15 drivers and four native tools for final signing
         run: |
           python3 scripts/build_all_drivers.py --with-tools --unsigned \
             --wdk-root "$RUNNER_TEMP/wdk/c" --dist-dir "$RUNNER_TEMP/modular"
+      - run: ccache --show-stats
       - uses: actions/upload-artifact@v4
         with:
           name: modular-arm64
@@ -72,7 +77,18 @@ jobs:
           submodules: recursive
           token: ${{ secrets.SUBMODULES_TOKEN || github.token }}
           persist-credentials: false
+      - id: iris
+        uses: ./.github/scripts/cache
+        with:
+          kind: ubuntu-24.04-iris-arm64x-x86
+          version: ${{ hashFiles('drivers/QcomIris/.github/workflows/ci.yml') }}
+          files: 'true'
+          path: |-
+            ${{ runner.temp }}/iris/out/iris-mft/WinQcomIrisMft.dll
+            ${{ runner.temp }}/iris/out/iris-mft/WinQcomIrisMft_x86.dll
       - name: Compile and verify WinQcomIrisMft ARM64X and x86 with llvm-mingw
+        env:
+          IRIS_CACHE_HIT: ${{ steps.iris.outputs.hit }}
         run: |
           sudo apt-get update && sudo apt-get install -y python3-yaml
           /usr/bin/python3 .github/scripts/component_build.py iris
@@ -91,9 +107,17 @@ jobs:
           token: ${{ secrets.SUBMODULES_TOKEN || github.token }}
           persist-credentials: false
       - uses: actions/setup-dotnet@v4
+        id: dotnet
         with:
           dotnet-version: '8.0.x'
+      - uses: ./.github/scripts/cache
+        with:
+          kind: winui3-win-arm64-${{ steps.dotnet.outputs.dotnet-version }}
+          version: ${{ hashFiles('drivers/NovatekTouch/**/*.csproj', 'drivers/NovatekTouch/**/*.props', 'drivers/NovatekTouch/**/*.targets', 'drivers/NovatekTouch/**/packages.lock.json') }}
+          path: ${{ runner.temp }}/winui-packages
       - name: Check and publish self-contained ShengControlCenter win-arm64
+        env:
+          NUGET_PACKAGES: ${{ runner.temp }}/winui-packages
         run: |
           python -m pip install PyYAML
           if ($LASTEXITCODE) { throw 'Cannot install PyYAML' }
@@ -146,7 +170,8 @@ jobs:
       !cancelled() &&
       github.ref == 'refs/heads/main' &&
       needs.verify-scripts.result == 'success' &&
-      needs.adreno740.result == 'success' &&
+      (needs.adreno740.result == 'success' ||
+       (!inputs.rebuild_adreno && needs.adreno740.result == 'skipped')) &&
       needs.build-modular-drivers-and-tools.result == 'success' &&
       needs.build-qcomiris-mft.result == 'success' &&
       needs.build-winui3-and-pentools.result == 'success' &&
@@ -205,38 +230,47 @@ jobs:
           echo "$BASE_SHA256  $base" | sha256sum -c -
           mv "$base" "$RUNNER_TEMP/base.zip"
       - uses: actions/download-artifact@v4
+        if: needs.adreno740.result == 'success'
         with:
           name: adreno740-arm64
           path: inputs/adreno
       - uses: actions/download-artifact@v4
+        if: needs.adreno740.result == 'success'
         with:
           name: adreno740-d3d11-dxvk-arm64x
           path: inputs/adreno
       - uses: actions/download-artifact@v4
+        if: needs.adreno740.result == 'success'
         with:
           name: adreno740-d3d11-dxvk-x86-wow64
           path: inputs/adreno
       - uses: actions/download-artifact@v4
+        if: needs.adreno740.result == 'success'
         with:
           name: winadreno740-mesa-arm64x
           path: inputs/adreno
       - uses: actions/download-artifact@v4
+        if: needs.adreno740.result == 'success'
         with:
           name: winadreno740-mesa-x86-wow64
           path: inputs/adreno
       - uses: actions/download-artifact@v4
+        if: needs.adreno740.result == 'success'
         with:
           name: adreno740-d3d12-arm64x
           path: inputs/adreno
       - uses: actions/download-artifact@v4
+        if: needs.adreno740.result == 'success'
         with:
           name: adreno740-d3d12-x86-wow64
           path: inputs/adreno
       - uses: actions/download-artifact@v4
+        if: needs.adreno740.result == 'success'
         with:
           name: adreno740-opencl-arm64x
           path: inputs/adreno
       - uses: actions/download-artifact@v4
+        if: needs.adreno740.result == 'success'
         with:
           name: adreno740-opencl-x86-wow64
           path: inputs/adreno
@@ -268,6 +302,7 @@ jobs:
           NOTES_ZH: ${{ inputs.notes_zh }}
           NOTES_EN: ${{ inputs.notes_en }}
           REBUILT: ${{ needs.build-uefi.result }}
+          REBUILT_ADRENO: ${{ needs.adreno740.result }}
         shell: bash
         run: |
           umask 077
@@ -293,10 +328,11 @@ jobs:
           unset CERT_B64 KEY_B64
           extra=()
           if [[ "$REBUILT" == success ]]; then extra+=(--uefi-dir inputs/uefi); fi
+          if [[ "$REBUILT_ADRENO" == success ]]; then extra+=(--adreno-dir inputs/adreno); fi
           python3 scripts/assemble_release.py --tag "$TAG" --base-zip "$RUNNER_TEMP/base.zip" \
             --cert-dir "$cert" --expected-cert-sha256 "$expected" --output-dir release \
             --modular-drivers-dir inputs/modular/drivers --tools-dir inputs/modular/tools \
-            --adreno-dir inputs/adreno --iris-mft-dir inputs/iris --winui3-dir inputs/ui \
+            --iris-mft-dir inputs/iris --winui3-dir inputs/ui \
             --pen-dir inputs/pen --notes-zh="$NOTES_ZH" --notes-en="$NOTES_EN" "${extra[@]}"
           (cd release && sha256sum --check ./*.zip.sha256)
           if [[ "$PUBLISH" == true ]]; then

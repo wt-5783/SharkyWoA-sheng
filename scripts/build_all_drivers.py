@@ -21,7 +21,10 @@ DRIVERS = [
         "ntoskrnl.exe:IoBuildDeviceIoControlRequest,IoBuildSynchronousFsdRequest,IoAllocateMdl,IoFreeMdl,MmBuildMdlForNonPagedPool,MmMapLockedPagesSpecifyCache",
         "HAL.dll:KeGetCurrentIrql",
     ]),
-    ("SM8550Perf",      ["src/SM8550Perf.c"], []),
+    ("SM8550Perf",      ["src/SM8550Perf.c"], [
+        "ntoskrnl.exe:ZwOpenKey,ZwQueryValueKey,ZwCreateKey,ZwSetValueKey",
+        "HAL.dll:KeGetCurrentIrql",
+    ]),
     ("NovatekTouch",    ["src/NovatekTouch.c", "src/NvtTouchCore.c", "src/NvtProtocol.c", "src/GeniSpi.c"], ["hidclass.sys:HidRegisterMinidriver", "ntoskrnl.exe:KeGetCurrentThread,KeSetPriorityThread"]),
     ("NanosicKeyboard", ["src/NanosicKeyboard.c", "src/GeniI2c.c", "src/QcomRpmh.c", "src/Wn8030.c", "src/QcomDevAuth.c"], ["ntoskrnl.exe:IoInvalidateDeviceRelations,ObfReferenceObject,IoGetDeviceInterfaces,ZwOpenKey,ZwQueryValueKey,ZwCreateKey,ZwSetValueKey,ExAllocateTimer,ExSetTimer,ExCancelTimer,ExDeleteTimer,KeGetCurrentThread,KeSetPriorityThread,ZwWaitForSingleObject"]),
     ("QcomPower",       ["src/QcomPower.c", "src/QcomSmem.c", "src/QcomGlink.c", "src/ShengBattmgr.c"], ["battc.sys:BatteryClassInitializeDevice,BatteryClassIoctl,BatteryClassStatusNotify,BatteryClassSystemControl,BatteryClassQueryWmiDataBlock,BatteryClassUnload", "wmilib.sys:WmiCompleteRequest"]),
@@ -33,7 +36,7 @@ DRIVERS = [
     ("ShengKeys", ["src/ShengKeys.c"], ["hidclass.sys:HidRegisterMinidriver"]),
     ("QcomBt7850", ["src/QcomBt7850.c"], ["ntoskrnl.exe:KeGetCurrentThread,KeSetPriorityThread"]),
     ("WinShengFpc", ["src/WinShengFpc.c", "src/QteeFpc.c", "src/QcomRpmh.c"],
-     ["ntoskrnl.exe:ZwSetInformationFile,RtlFreeUnicodeString,IoRegisterDeviceInterface,IoSetDeviceInterfaceState"]),
+     ["ntoskrnl.exe:ZwSetInformationFile,RtlFreeUnicodeString,IoRegisterDeviceInterface,IoSetDeviceInterfaceState,ZwWaitForSingleObject,IoCreateSystemThread"]),
     ("QcomSensors", ["src/QcomSensors.c", "src/sns_adsp_hw.c", "src/qcom_adsp/*.c"],
      ["hidclass.sys:HidRegisterMinidriver"]),
     ("QcomIris", ["kmd/QcomIris.c", "src/*.c", "kits/sm8550/*.c", "kits/ArmSmmu4K/*.c"], [
@@ -129,7 +132,7 @@ def user_pe(src, out, engine=False):
         "kernel32": "CreateFileA CreateFileW ReadFile WriteFile DeviceIoControl SetFilePointerEx FlushFileBuffers "
                     "CloseHandle GetStdHandle GetLastError GetCommandLineW ExitProcess GetFileSizeEx "
                     "VirtualAlloc VirtualFree GetModuleHandleW GetProcAddress Sleep LoadLibraryW "
-                    "GetSystemPowerStatus GetProcessHeap HeapAlloc HeapFree",
+                    "GetSystemPowerStatus GetProcessHeap HeapAlloc HeapFree CreateEventW GetOverlappedResult",
         "advapi32": "RegOpenKeyExW RegCreateKeyExW RegQueryValueExW RegSetValueExW RegCloseKey",
     }
     libs = []
