@@ -2,7 +2,7 @@ name: Sync Upstream
 
 on:
   schedule:
-    - cron: '17 */6 * * *'
+    - cron: '23 */6 * * *'
   workflow_dispatch:
     inputs:
       sync_tags:
@@ -28,8 +28,12 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
+          # 若上游修改了 .github/workflows/*，默认 GITHUB_TOKEN 无法推送 workflow 改动；
+          # 在仓库 Secrets 中配置带 repo + workflow 权限的 SYNC_TOKEN 即可全自动同步。
+          token: ${{ secrets.SYNC_TOKEN || github.token }}
       - name: Merge upstream and dispatch unpublished revisions
         env:
           GH_TOKEN: ${{ github.token }}
+          HAS_SYNC_TOKEN: ${{ secrets.SYNC_TOKEN != '' }}
           SYNC_TAGS: ${{ github.event_name != 'workflow_dispatch' || inputs.sync_tags }}
         run: bash .github/scripts/sync-fork.sh
