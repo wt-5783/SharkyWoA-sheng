@@ -161,6 +161,28 @@ class Packaging(Scratch):
         self.assertEqual(verify.REQUIRED_DRIVER_BINARIES["QcomCpuPerf"], ("QcomCpuPerf.sys",))
         self.assertEqual(len(verify.NATIVE_TOOLS), 5)
 
+    def test_pin_cert_in_scripts(self):
+        root = self.work / "pin"
+        canonical = verify.CANONICAL_TEST_CERT_SHA256
+        content = f"header\r\npin = '{canonical}'\r\nfooter\r\n".encode("ascii")
+        for rel in assembly.CERT_PIN_SCRIPTS:
+            target = root / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(content)
+
+        assembly.pin_cert_in_scripts(root, canonical)
+        for rel in assembly.CERT_PIN_SCRIPTS:
+            self.assertEqual((root / rel).read_bytes(), content)
+
+        fork_hash = "a" * 64
+        assembly.pin_cert_in_scripts(root, fork_hash)
+        expected = f"header\r\npin = '{fork_hash}'\r\nfooter\r\n".encode("ascii")
+        for rel in assembly.CERT_PIN_SCRIPTS:
+            self.assertEqual((root / rel).read_bytes(), expected)
+
+        with self.assertRaisesRegex(ValueError, "canonical cert pin"):
+            assembly.pin_cert_in_scripts(root, "b" * 64)
+
 
 @unittest.skipUnless(yaml, "Install PyYAML for workflow tests")
 class Workflows(unittest.TestCase):

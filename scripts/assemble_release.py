@@ -237,6 +237,31 @@ def release_notes(zh, en, checksum):
 """
 
 
+CERT_PIN_SCRIPTS = (
+    "scripts/Update-OnTablet.ps1",
+    "scripts/WinShengInit.ps1",
+    "installer/generate_payload.py",
+)
+
+
+def pin_cert_in_scripts(root: Path, cert_sha256: str) -> None:
+    """Align packaged script certificate pins with the active release signing cert."""
+    target = cert_sha256.lower()
+    canonical = verify.CANONICAL_TEST_CERT_SHA256.lower()
+    if target == canonical:
+        return
+    old = canonical.encode("ascii")
+    new = target.encode("ascii")
+    for rel in CERT_PIN_SCRIPTS:
+        path = root / rel
+        if not path.is_file():
+            raise FileNotFoundError(f"Missing packaged script for cert pin rewrite: {rel}")
+        data = path.read_bytes()
+        if old not in data:
+            raise ValueError(f"{rel}: expected canonical cert pin {canonical} not found")
+        path.write_bytes(data.replace(old, new))
+
+
 def assemble(args):
     if not re.fullmatch(r"v[0-9][A-Za-z0-9._+-]*", args.tag) or ".." in args.tag or args.tag.endswith("."):
         raise ValueError("Expected a release tag such as v1.9.2")
@@ -263,6 +288,7 @@ def assemble(args):
             shutil.copyfile(ROOT / name, root / name)
         for name in ("docs", "installer", "scripts"):
             copy_tree(ROOT / name, root / name)
+        pin_cert_in_scripts(root, signer.sha256)
         platform_tools(args.platform_tools_dir, dist / "tools", work)
         drivers(args, signer, dist)
         applications(args, signer, dist / "tools")
