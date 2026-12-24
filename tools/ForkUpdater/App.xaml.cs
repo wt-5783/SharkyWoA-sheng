@@ -1,6 +1,8 @@
 using System;
 using System.IO;
+using System.Net.NetworkInformation;
 using System.Threading;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 
 namespace ShengForkUpdater;
@@ -9,6 +11,8 @@ public partial class App : Application
 {
     EventWaitHandle request;
     MainWindow window;
+    DispatcherQueue queue;
+    NetworkAvailabilityChangedEventHandler netChanged;
     DispatcherTimer timer;
     Tray tray;
 
@@ -31,9 +35,15 @@ public partial class App : Application
             Exit();
             return;
         }
+        queue = DispatcherQueue.GetForCurrentThread();
         window = new MainWindow();
+        netChanged = (_, e) => {
+            if (e.IsAvailable) queue.TryEnqueue(() => window.ScheduleQuickRetry());
+        };
+        NetworkChange.NetworkAvailabilityChanged += netChanged;
         tray = new Tray(window, () => window.Check(true), () => {
             if (window.Busy) { window.ShowWindow(); return; }
+            NetworkChange.NetworkAvailabilityChanged -= netChanged;
             tray.Dispose();
             request.Dispose();
             timer.Stop();

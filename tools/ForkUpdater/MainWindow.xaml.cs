@@ -16,10 +16,18 @@ public sealed partial class MainWindow : Window
     enum Stage { Idle, Checking, Ready, Downloading, Verifying, Installing, Done, Error }
     Stage stage;
     Release item;
-    CancellationTokenSource cancellation;
+    CancellationTokenSource cancellation, checkCancellation;
+    int failedChecks;
     bool manual, dismissed;
     internal bool Busy => stage is Stage.Checking or Stage.Downloading or Stage.Verifying or Stage.Installing;
+    internal bool NeedsRetry => failedChecks > 0 && !Busy && stage != Stage.Ready;
     internal DateTime Next = DateTime.UtcNow.AddSeconds(20);
+    internal void ScheduleQuickRetry() {
+        if (NeedsRetry) {
+            var soon = DateTime.UtcNow.AddSeconds(10);
+            if (soon < Next) Next = soon;
+        }
+    }
     [DllImport("user32")] static extern uint GetDpiForWindow(nint hwnd);
     [DllImport("user32")] static extern bool SetForegroundWindow(nint hwnd);
     nint Handle => WinRT.Interop.WindowNative.GetWindowHandle(this);
@@ -96,18 +104,27 @@ public sealed partial class MainWindow : Window
         }
         manual = requested; dismissed = false;
         Next = DateTime.UtcNow.AddHours(6);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(35));
+        checkCancellation = cts;
         try {
             var current = Updater.Current();
             Installed.Text = current?.Tag ?? "v1.9.2-hotfix";
             Display(Stage.Checking, "正在检查更新", "正在查询 GitHub 上的最新正式版。");
             if (manual) ShowWindow();
             Release latest;
-            try { latest = await Release.Latest(); }
+            try { latest = await Release.Latest(cts.Token); failedChecks = 0; }
             catch (Exception ex) {
-                Updater.Log("Check failed: "+ex.Message);
-                Next = DateTime.UtcNow.AddMinutes(30);
+                if (dismissed || (cts.IsCancellationRequested && !manual)) {
+                    stage = Stage.Idle;
+                    return;
+                }
+                string detail = ex.InnerException != null ? ex.Message + " | " + ex.InnerException.Message : ex.Message;
+                Updater.Log("Check failed: " + detail);
+                failedChecks++;
+                int retryMinutes = failedChecks <= 1 ? 2 : failedChecks == 2 ? 5 : 30;
+                Next = DateTime.UtcNow.AddMinutes(retryMinutes);
                 if (current != null || !File.Exists(Updater.Cache)) {
-                    if (manual) Display(Stage.Error, "暂时无法检查更新", "请检查网络连接。将在 30 分钟后自动重试。");
+                    if (manual) Display(Stage.Error, "暂时无法检查更新", Release.DescribeError(ex) + "\n将在 " + retryMinutes + " 分钟后自动重试。");
                     else stage = Stage.Idle;
                     return;
                 }
@@ -120,11 +137,15 @@ public sealed partial class MainWindow : Window
                 return;
             }
             if (Updater.Deferred(Updater.Later, latest.Tag, manual)) { stage = Stage.Idle; return; }
-            Offer(latest, latest.Tag == Release.First && File.Exists(Updater.Cache));
+            string cachedPath = Updater.CachedPath(latest);
+            bool hasCache = File.Exists(cachedPath) && new FileInfo(cachedPath).Length == latest.Size;
+            Offer(latest, hasCache);
         } catch (Exception ex) {
             Updater.Log(ex.Message);
             Display(Stage.Error, "检查更新失败", ex.Message);
             if (manual) ShowWindow();
+        } finally {
+            checkCancellation = null;
         }
     }
 
@@ -145,7 +166,7 @@ public sealed partial class MainWindow : Window
             try { File.WriteAllText(Updater.Later, item.Tag); }
             catch (Exception ex) { Updater.Log(ex.Message); }
         }
-        if (stage == Stage.Checking) { manual = false; dismissed = true; }
+        if (stage == Stage.Checking) { manual = false; dismissed = true; checkCancellation?.Cancel(); }
         else stage = Stage.Idle;
         AppWindow.Hide();
     }
@@ -168,7 +189,7 @@ public sealed partial class MainWindow : Window
                 Progress.Value = p;
                 Message.Text = "已下载 "+p+"%";
             });
-            var zip = await item.Acquire(temp,Updater.Cache,percent,cts.Token);
+            var zip = await item.Acquire(temp, Updater.CachedPath(item), percent, cts.Token);
             cts.Token.ThrowIfCancellationRequested();
             Display(Stage.Verifying, "正在验证安装包", "正在检查 SHA-256、解压文件并核对驱动证书。");
             string root = await Task.Run(() => item.Unpack(zip,temp));

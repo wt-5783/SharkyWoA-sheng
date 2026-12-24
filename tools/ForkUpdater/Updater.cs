@@ -9,6 +9,9 @@ internal static class Updater {
     static readonly string State = Path.Combine(Home,"installed.txt");
     static readonly string Pending = Path.Combine(@"C:\WinShengUpdate",Release.First);
     internal static readonly string Cache = Path.Combine(Pending,Release.Initial.FileName);
+    internal static string CachedPath(Release item) {
+        return item == null ? Cache : Path.Combine(@"C:\WinShengUpdate", item.Tag, item.FileName);
+    }
 
     internal static readonly string Later=Path.Combine(Home,"later.txt");
     internal static void Log(string text) {

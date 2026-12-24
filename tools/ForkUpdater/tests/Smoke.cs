@@ -37,5 +37,48 @@ class Smoke {
             Check(File.ReadAllLines(temp)[0]==b.Tag,"success advances version");
         } finally { File.Delete(temp); }
         Check(Updater.Flags.IndexOf("-UpdateUefi",StringComparison.OrdinalIgnoreCase)<0,"never opt into UEFI flashing");
+
+        Check(Release.ParseRedirectTag(new Uri("https://github.com/"+Release.Repo+"/releases/tag/"+b.Tag))==b.Tag,"redirect absolute tag");
+        Check(Release.ParseRedirectTag(new Uri("/"+Release.Repo+"/releases/tag/"+b.Tag,UriKind.Relative))==b.Tag,"redirect relative tag");
+        foreach(var badUri in new[]{new Uri("https://github.com/"+Release.Repo+"/releases"),new Uri("https://github.com/"+Release.Repo+"/releases/tag/v1.9.3")}) {
+            bool bad=false;
+            try { Release.ParseRedirectTag(badUri); } catch(InvalidDataException) { bad=true; }
+            Check(bad,"reject invalid redirect "+badUri);
+        }
+
+        Check(Release.ParseChecksum(b.Hash+"  "+b.FileName+"\r\n",b.FileName)==b.Hash,"checksum parse");
+        bool badSha=false;
+        try { Release.ParseChecksum(b.Hash+"  other.zip\n",b.FileName); } catch(InvalidDataException) { badSha=true; }
+        Check(badSha,"reject checksum filename mismatch");
+        badSha=false;
+        try { Release.ParseChecksum("abcd  "+b.FileName+"\n",b.FileName); } catch(InvalidDataException) { badSha=true; }
+        Check(badSha,"reject short checksum");
+
+        string atom="<feed xmlns=\"http://www.w3.org/2005/Atom\"><entry><title>"+b.Tag+
+            "</title><updated>2026-12-17T18:35:10Z</updated><link href=\"https://github.com/"+Release.Repo+"/releases/tag/"+b.Tag+"\"/></entry></feed>";
+        Check(Release.ParseAtomPublished(atom,b.Tag)=="2026-12-17T18:35:10Z","atom published match");
+        Check(Release.ParseAtomPublished(atom,a.Tag)==null,"atom published miss");
+
+        Check(Release.FormatFallbackPublished(b.Tag,new DateTimeOffset(2026,12,24,8,48,55,TimeSpan.Zero))=="2026-12-24T08:48:55Z","fallback last-modified");
+        Check(Release.FormatFallbackPublished(b.Tag,null)=="2026-12-17T00:00:00Z","fallback tag date");
+
+        string pinDir=Path.Combine(Path.GetTempPath(),"woa-pin-"+Guid.NewGuid().ToString("N"));
+        try {
+            string scripts=Path.Combine(pinDir,"scripts");
+            Directory.CreateDirectory(scripts);
+            var utf8NoBom=new UTF8Encoding(false);
+            foreach(var f in new[]{"Update-OnTablet.ps1","WinShengInit.ps1"})
+                File.WriteAllText(Path.Combine(scripts,f),"pin='"+Release.UpstreamCert+"'\r\n",utf8NoBom);
+            Release.AlignScriptCertPins(pinDir);
+            foreach(var f in new[]{"Update-OnTablet.ps1","WinShengInit.ps1"}) {
+                var bytes=File.ReadAllBytes(Path.Combine(scripts,f));
+                Check(!(bytes.Length>=3 && bytes[0]==0xEF && bytes[1]==0xBB && bytes[2]==0xBF),"pin no BOM "+f);
+                Check(utf8NoBom.GetString(bytes)=="pin='"+Release.Cert+"'\r\n","pin aligned "+f);
+            }
+            Release.AlignScriptCertPins(pinDir);
+            Check(utf8NoBom.GetString(File.ReadAllBytes(Path.Combine(scripts,"Update-OnTablet.ps1")))=="pin='"+Release.Cert+"'\r\n","pin align idempotent");
+        } finally { if(Directory.Exists(pinDir)) Directory.Delete(pinDir,true); }
+
+        Check(Updater.CachedPath(b)==Path.Combine(@"C:\WinShengUpdate",b.Tag,b.FileName),"cached path per tag");
     }
 }
