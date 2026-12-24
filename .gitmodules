@@ -12,16 +12,16 @@
 	url = https://github.com/SharkyWoA/Adreno740-D3D12-VKD3D.git
 [submodule "drivers/adreno740/umd/opencl"]
 	path = drivers/adreno740/umd/opencl
-	url = https://github.com/SharkyWoA/Adreno740-OpenCL.git
+	url = https://github.com/ZnCl2-Juenfy/Adreno740-OpenCL.git
 [submodule "drivers/SM8550Perf"]
 	path = drivers/SM8550Perf
 	url = https://github.com/SharkyWoA/SM8550Perf.git
 [submodule "drivers/QcomAudio"]
 	path = drivers/QcomAudio
-	url = https://github.com/SharkyWoA/QcomAudio.git
+	url = https://github.com/ZnCl2-Juenfy/QcomAudio.git
 [submodule "drivers/QcomPower"]
 	path = drivers/QcomPower
-	url = https://github.com/SharkyWoA/QcomPower.git
+	url = https://github.com/ZnCl2-Juenfy/QcomPower.git
 [submodule "drivers/QcomUsb"]
 	path = drivers/QcomUsb
 	url = https://github.com/SharkyWoA/QcomUsb.git
@@ -33,7 +33,7 @@
 	url = https://github.com/SharkyWoA/QcomSensors.git
 [submodule "drivers/QcomCamera"]
 	path = drivers/QcomCamera
-	url = https://github.com/SharkyWoA/QcomCamera.git
+	url = https://github.com/ZnCl2-Juenfy/QcomCamera.git
 [submodule "drivers/QcomIris"]
 	path = drivers/QcomIris
 	url = https://github.com/SharkyWoA/QcomIris.git
@@ -42,13 +42,13 @@
 	url = https://github.com/SharkyWoA/NanosicKeyboard.git
 [submodule "drivers/NovatekTouch"]
 	path = drivers/NovatekTouch
-	url = https://github.com/SharkyWoA/NovatekTouch.git
+	url = https://github.com/ZnCl2-Juenfy/NovatekTouch.git
 [submodule "kit/SM8550Kit"]
 	path = kit/SM8550Kit
 	url = https://github.com/SharkyWoA/SM8550Kit.git
 [submodule "uefi/UEFI-sheng"]
 	path = uefi/UEFI-sheng
-	url = https://github.com/SharkyWoA/UEFI-sheng.git
+	url = https://github.com/ZnCl2-Juenfy/UEFI-sheng.git
 [submodule "drivers/GptGuard"]
 	path = drivers/GptGuard
 	url = https://github.com/SharkyWoA/GptGuard.git

@@ -1,0 +1,35 @@
+name: QcomAudio dev build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  qcomaudio-dev:
+    if: github.repository == 'ZnCl2-Juenfy/Windows-11-ARM64-For-Sheng' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch pinned sources
+        run: git submodule update --init --depth 1 drivers/QcomAudio kit/SM8550Kit
+      - name: Verify QcomAudio microphone capture
+        run: python3 -B -m unittest discover -s tests -p test_qcomaudio_capture.py -v
+      - name: Install LLVM and the ARM64 WDK and SDK
+        run: bash .github/scripts/install_arm64_kit.sh
+      - name: Cross-compile QcomAudio for Windows ARM64
+        run: |
+          python3 scripts/build_all_drivers.py --only QcomAudio --unsigned --wdk-root "$RUNNER_TEMP/wdk/c" --dist-dir "$RUNNER_TEMP/modular"
+      - name: Sign and verify QcomAudio with the pinned project certificate
+        env:
+          CERT_B64: ${{ secrets.WINSHENG_SIGN_CERT_V2_PEM }}
+          KEY_B64: ${{ secrets.WINSHENG_SIGN_KEY_V2_PEM }}
+        run: python3 -B -m scripts.sign_dev_driver QcomAudio
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qcomaudio-dev
+          path: ${{ runner.temp }}/qcomaudio-dev/
+          if-no-files-found: error

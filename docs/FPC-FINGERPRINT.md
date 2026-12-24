@@ -1,9 +1,8 @@
 # FPC1553 Fingerprint Driver (WinShengFpc) — Integration
 
-`components.toml` and the component table already declare `FpcFingerprint`
-(`drivers/FpcFingerprint` submodule), but the release bundle does not ship the
-built driver. This branch wires the first-boot installer so a package dropped
-into `dist/drivers/FpcFingerprint/` is installed automatically.
+Install `WinShengFpc` 1.0.50.6 and `ShengKeys` 2.3.1.5 together for Modern Standby touch wake. The release installer includes both packages. Both drivers use identical copies of `src/WinShengFpcWakeIpc.h`. The `\Callback\ShengFpcWake` callback reports a touch only. Windows Hello verifies the finger if it remains on the sensor.
+
+If the interrupt is already high at screen-off, the driver can rearm detection at 400 and 1200 ms while the sensor remains powered and available. It waits for a stable release before accepting a new touch. See [wake diagnostics](../drivers/FpcFingerprint/docs/wake.md) for timing and power constraints.
 
 ## Package layout expected under `dist/drivers/FpcFingerprint/`
 
@@ -11,7 +10,7 @@ into `dist/drivers/FpcFingerprint/` is installed automatically.
 |---|---|
 | `WinShengFpc.sys` | ARM64 WDM WBDI driver (`ROOT\SHENG_FPC`, Class=Biometric) |
 | `WinShengFpcEngine.dll` | WBF Engine Adapter -> `System32\WinBioPlugins\` |
-| `WinShengFpc.inf` / `.cat` | driver package (test-signed, `CN=WinShengTest2026`) |
+| `WinShengFpc.inf` / `.cat` | driver package (test-signed, `CN=ZnCl2-Juenfy`) |
 | `winsheng_fpc_test.cer` | trusted into ROOT + TrustedPublisher |
 | `install_on_tablet.bat` | manual install (admin) |
 | `create_root_dev.ps1` | SetupAPI device-node creation |

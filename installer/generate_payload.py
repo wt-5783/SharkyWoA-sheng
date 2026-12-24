@@ -132,7 +132,10 @@ def generate_unattend_xml(username: str, password: str, computer_name: str = "WI
 
 _PE_GUARD = r"""
 :check_ufs
-if not exist X:\Windows\System32\WinShengPeAudit.exe exit /b 0
+if not exist X:\Windows\System32\WinShengPeAudit.exe (
+    echo [WARN] WinPE audit tool unavailable. Six-LUN audit skipped.
+    exit /b 0
+)
 echo [CHECK] Verifying WinPE GptGuard and all six UFS GPT pairs...
 X:\Windows\System32\WinShengPeAudit.exe > X:\last_ufs_check.log 2>&1
 set "AUDIT_RC=!ERRORLEVEL!"
@@ -184,6 +187,7 @@ call :check_ufs || goto :stop_unsafe
 def _pe_find_volume(part: int, variable: str) -> str:
     """Only confirmed absence leaves the drive variable unset. Keep probes on the RAM disk."""
     return rf"""set "{variable}="
+set "PREFLIGHT_REASON=find-vol-part{part}"
 X:\Windows\System32\WinShengGptFix.exe --find-vol %UFS_DISK%:{part} > X:\find_vol.txt 2>nul
 set "VOL_RC=!ERRORLEVEL!"
 if not "!VOL_RC!"=="0" if not "!VOL_RC!"=="2" goto :preflight_abort
@@ -209,6 +213,7 @@ def _pe_preflight(mode: str, stage_part: int, win_part: int, esp_part: int) -> s
     checks = []
     for role, part in (("stage", stage_part), ("win", win_part), ("esp", esp_part)):
         checks.append(
+            f'set "PREFLIGHT_REASON=verify-part-{mode}-{role}-p{part}"\n'
             rf"X:\Windows\System32\WinShengGptFix.exe --verify-part %UFS_DISK%:{part}:{mode}-{role} >nul 2>&1"
             '\nif not "!ERRORLEVEL!"=="0" goto :preflight_abort'
         )
@@ -707,47 +712,35 @@ def generate_pe_update_drivers_cmd(
     mode_label = "DUAL-BOOT" if mode == "dual" else "SINGLE-BOOT"
     single_uefi_flag = " --single" if mode == "single" else ""
     single_layout_check_cmd = (
-        'del /f /q X:\\sb_verify.txt X:\\sb_numbered.txt 2>nul\n'
+        'set "PREFLIGHT_REASON=verify-single-boot"\n'
+        'del /f /q X:\\sb_verify.txt 2>nul\n'
         'X:\\Windows\\System32\\WinShengGptFix.exe --verify-single-boot %UFS_DISK% > X:\\sb_verify.txt 2>nul\n'
-        'if not "!ERRORLEVEL!"=="0" goto :preflight_abort\n'
+        'set "SB_RC=!ERRORLEVEL!"\n'
+        'if not "!SB_RC!"=="0" (\n'
+        '    set "PREFLIGHT_REASON=verify-single-boot-rc!SB_RC!"\n'
+        '    goto :preflight_abort\n'
+        ')\n'
+        'set "PREFLIGHT_REASON=verify-single-boot-output"\n'
         'call :verify_single_boot_out "X:\\sb_verify.txt" "%UFS_DISK%"\n'
         'if not "!ERRORLEVEL!"=="0" goto :preflight_abort\n'
         if mode == "single"
         else ""
     )
-    single_layout_helper_cmd = (
-        '\n:verify_single_boot_out\n'
-        'setlocal DisableDelayedExpansion\n'
-        'set "SB_FILE=%~1"\n'
-        'set "SB_EXPECT=1:SINGLE_BOOT_OK=%~2"\n'
-        'del /f /q X:\\sb_numbered.txt 2>nul\n'
-        'findstr /n "^" "%SB_FILE%" > X:\\sb_numbered.txt 2>nul\n'
-        'if not "%ERRORLEVEL%"=="0" (\n'
-        '    endlocal\n'
-        '    exit /b 1\n'
-        ')\n'
-        'set "SB_LINES=0"\n'
-        'set "SB_LINE="\n'
-        'for /f "usebackq delims=" %%S in ("X:\\sb_numbered.txt") do (\n'
-        '    set /a SB_LINES+=1\n'
-        '    if not defined SB_LINE set "SB_LINE=%%S"\n'
-        ')\n'
-        'if not "%SB_LINES%"=="1" (\n'
-        '    endlocal\n'
-        '    exit /b 1\n'
-        ')\n'
-        'setlocal EnableDelayedExpansion\n'
-        'if not "!SB_LINE!"=="!SB_EXPECT!" (\n'
-        '    endlocal\n'
-        '    endlocal\n'
-        '    exit /b 1\n'
-        ')\n'
-        'endlocal\n'
-        'endlocal\n'
-        'exit /b 0\n'
-        if mode == "single"
-        else ""
-    )
+    # WinPE may omit findstr. GptFix emits one ASCII line with a CRLF terminator.
+    single_layout_helper_cmd = r"""
+:verify_single_boot_out
+setlocal EnableDelayedExpansion
+set "SB_EXPECT=SINGLE_BOOT_OK=%~2"
+set "SB_SIZE="
+set "SB_LINE="
+for %%F in ("%~1") do set "SB_SIZE=%%~zF"
+set "SB_WANT=18"
+if not "!SB_EXPECT:~16,1!"=="" set "SB_WANT=19"
+if not "!SB_SIZE!"=="!SB_WANT!" exit /b 1
+set /p "SB_LINE=" < "%~1"
+if not "!SB_LINE!"=="!SB_EXPECT!" exit /b 1
+exit /b 0
+""" if mode == "single" else ""
     uefi_find_cmd = (
         'set "UEFI_FLASH="\n'
         'if exist X:\\Windows\\System32\\WinShengUefiFlash.exe set "UEFI_FLASH=X:\\Windows\\System32\\WinShengUefiFlash.exe"\n'
@@ -1146,6 +1139,7 @@ if not "!ERRORLEVEL!"=="0" goto :update_fail
 bcdedit /store !ESP!\\EFI\\Microsoft\\Boot\\BCD /set {{bootmgr}} timeout 3 >> "%LOG%" 2>&1
 if not "!ERRORLEVEL!"=="0" goto :update_fail
 
+call :check_ufs || goto :stop_unsafe
 echo [5/7] Updating UEFI / Single-Slot Multi-OS boot slot in-place (auto-detecting boot_a/boot_b, preserving HyperOS)...
 set "UEFI_OUTCOME=skipped"
 {uefi_step_cmd}
@@ -1165,6 +1159,7 @@ if not "!ERRORLEVEL!"=="0" goto :update_fail
 if not exist "%WIN_DRV%\\WinSheng\\logs" mkdir "%WIN_DRV%\\WinSheng\\logs" 2>nul
 copy /Y "%LOG%" "%WIN_DRV%\\WinSheng\\logs\\pe_update_drivers.log" >nul 2>&1
 if not "!ERRORLEVEL!"=="0" goto :update_fail
+call :check_ufs final || goto :stop_unsafe
 echo [7/7] All drivers updated cleanly ^(UEFI: !UEFI_OUTCOME!^)! Rebooting into Windows 11 in 4s...
 echo === WinSheng Update All Drivers COMPLETE (UEFI=!UEFI_OUTCOME!) === >> "%LOG%"
 ping -n 5 127.0.0.1 >nul
@@ -1180,7 +1175,13 @@ reg unload HKLM\\OFF_SYS >> "%LOG%" 2>&1
 goto :update_fail
 
 :preflight_abort
-echo [ERROR] Partition layout / identity preflight FAILED on Disk %UFS_DISK%. Stopping.
+echo [ERROR] Partition layout / identity preflight FAILED on Disk %UFS_DISK% ^(step=!PREFLIGHT_REASON!^). Stopping.
+if defined VOL_RC echo [DIAG] VOL_RC=!VOL_RC! VOL_BYTES=!VOL_BYTES! FV=!_FV!
+if exist X:\\sb_verify.txt (
+    echo [DIAG] X:\\sb_verify.txt:
+    type X:\\sb_verify.txt
+    echo.
+)
 ping -n 11 127.0.0.1 >nul
 wpeutil reboot
 goto :eof
@@ -1208,6 +1209,7 @@ X:\\Windows\\System32\\WinShengGptFix.exe --fix-disk %UFS_DISK% >> "%LOG%" 2>&1
 ping -n 15 127.0.0.1 >nul
 wpeutil reboot
 goto :eof{single_layout_helper_cmd}
+{_PE_GUARD}
 """
     return script.replace("\r\n", "\n").replace("\n", "\r\n")
 
@@ -1225,7 +1227,10 @@ def inject_winpe_scripts(
     wimlib = shutil.which("wimlib-imagex")
     if not wimlib:
         raise FileNotFoundError("wimlib-imagex not found! Install via 'brew install wimlib' (macOS) or 'apt install wimtools' (Linux).")
-    from pe_guard import boot_index, has_offline_registry_backend, inject_wimlib, prepare_pe_boot
+    if __package__:
+        from .pe_guard import boot_index, has_offline_registry_backend, inject_wimlib, prepare_pe_boot
+    else:
+        from pe_guard import boot_index, has_offline_registry_backend, inject_wimlib, prepare_pe_boot
     idx = boot_index(boot_wim)
     def _wim_quote(p: Path) -> str:
         return '"' + str(p).replace('"', '\\"') + '"'
@@ -1254,6 +1259,7 @@ def inject_winpe_scripts(
         inject_wimlib(repo_root, wimlib, boot_wim, idx, cmds)
         injected.extend(["WinShengGptGuard.sys", "WinShengPeAudit.exe"])
     else:
+        print("[WARN] WinPE GptGuard and six-LUN audit not injected. Check the payload paths and Python hivex installation.", file=sys.stderr)
         subprocess.run([wimlib, "update", str(boot_wim), str(idx)], input=cmds, text=True, check=True)
     print(f"[OK] Injected {' + '.join(injected)} into boot.wim index {idx}")
 
@@ -1588,7 +1594,7 @@ def _verify_gptfix_binary(gptfix_path: Path) -> None:
     raw = gptfix_path.read_bytes()
     missing_toks = [
         tok.decode("ascii")
-        for tok in (b"--verify-part", b"--verify-vol", b"--verify-single-boot", b"SINGLE_BOOT_OK=", b"VERIFY_VOL_OK=", b"--find-vol", b"--fix-disk")
+        for tok in (b"--verify-part", b"--verify-vol", b"--verify-single-boot", b"SINGLE_BOOT_OK=", b"VERIFY_VOL_OK=", b"--find-vol", b"--fix-disk", b"--install-filter")
         if tok not in raw
     ]
     if missing_toks:
@@ -1633,6 +1639,14 @@ def main() -> int:
     repo_root = Path(__file__).resolve().parents[1]
     out_dir = args.out.resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
+
+    # Do not carry action selectors or automatic stress tests across builds.
+    if args.action == "install":
+        (out_dir / "WinShengPeDrivers.id").unlink(missing_ok=True)
+    else:
+        (out_dir / "unattend.xml").unlink(missing_ok=True)
+    for parent in (out_dir, out_dir / "WinSheng"):
+        (parent / "winsheng_e2e_stress.flag").unlink(missing_ok=True)
 
     # 1. Generate unattend.xml (only needed for fresh install)
     unattend_path = out_dir / "unattend.xml"

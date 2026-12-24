@@ -13,6 +13,8 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from scripts.driver_inf_labels import stage_inf
+from scripts.patch_sm8550perf_turbo import stage_perf
 from scripts.release_signing import KIT, ROOT, Signer, tool
 from scripts import verify_release_package as verify
 
@@ -45,6 +47,7 @@ DRIVERS = [
 ]
 
 SOURCE_DIRS = {
+    "QcomCpuPerf": "../uefi/UEFI-sheng/Feedback/driver",
     "WinShengGptGuard": "GptGuard",
     "WinShengFpc": "FpcFingerprint",
     "M80pKeys": "NovatekTouch/tools/pen-buttons",
@@ -52,6 +55,7 @@ SOURCE_DIRS = {
     "QcomBt7850": "QcomWcn7850",
 }
 WDK_DRIVERS = {
+    "QcomCpuPerf": (["QcomCpuPerf.c"], "wdfdriverentry"),
     "QcomCamera": (["QcomCamera.c", "camss_core.c"], "ks"),
     "QcomAudio": (["qcom_audio.cpp", "qcom_aud_hw.c", "qcom_mic_hw.c", "qcom_battmgr_mipps.c",
                    "qcom_qrtr_servloc.c", "scm_arm64.S"], "portcls"),
@@ -96,10 +100,21 @@ def wdk_driver(name, src, out, wdk):
              "-DNTDDI_VERSION=0x0A000010", "-DPOOL_ZERO_DOWN_LEVEL_SUPPORT=1"]
     for sub in ("km", "km/crt", "shared"):
         flags += ["-isystem", inc / sub]
+    feedback = name == "QcomCpuPerf"
+    headers_dirs = [inc / sub for sub in ("km", "shared")]
+    entry = "DriverEntry"
+    if feedback:
+        entry = "FxDriverEntry"
+        wdf = wdk / "Include/wdf/kmdf/1.33"
+        headers_dirs.append(wdf)
+        flags += ["-isystem", wdf, "-DKMDF_VERSION_MAJOR=1", "-DKMDF_VERSION_MINOR=33",
+                  "-DWINVER=0x0A00", "-fstack-protector-strong", "-fms-extensions"]
+        wdflib = wdk / "Lib/wdf/kmdf/ARM64/1.33"
+        libs.update({p.stem.lower(): p for p in wdflib.iterdir() if p.suffix.lower() == ".lib"})
     if sys.platform.startswith("linux"):
         overlay = out / "wdk.json"
         headers = [{"type": "file", "name": str(p), "external-contents": str(p)}
-                   for sub in ("km", "shared") for p in (inc / sub).rglob("*") if p.is_file()]
+                   for directory in headers_dirs for p in directory.rglob("*") if p.is_file()]
         overlay.write_text(json.dumps({"version": 0, "case-sensitive": False, "roots": headers}))
         flags += ["-ivfsoverlay", overlay, "-Wno-nonportable-include-path"]
     sources, library = WDK_DRIVERS[name]
@@ -113,13 +128,15 @@ def wdk_driver(name, src, out, wdk):
             opts += ["-Wno-incompatible-pointer-types-discards-qualifiers"]
         elif file.endswith(".S"):
             opts = [TARGET]
-        subprocess.run([os.environ["WIN_CC"], *opts, "-c", src / "src" / file, "-o", obj], check=True)
+        subprocess.run([os.environ["WIN_CC"], *opts, "-c", (src if feedback else src / "src") / file, "-o", obj], check=True)
         objects.append(obj)
     binary = out / f"{name}.sys"
-    subprocess.run([os.environ["WIN_LLD"], "/driver", "/subsystem:native,10.00", "/entry:DriverEntry",
+    libraries = ["ntoskrnl", "hal", library, "libcntpr"]
+    libraries.extend(["wdfldr", "bufferoverflowfastfailk"] if feedback else ["ksguid"])
+    subprocess.run([os.environ["WIN_LLD"], "/driver", "/subsystem:native,10.00", f"/entry:{entry}",
                     "/nodefaultlib", "/dynamicbase", "/fixed:no", "/integritycheck", "/tsaware:no",
                     "/timestamp:0", f"/out:{binary}", *objects,
-                    *(libs[k] for k in ("ntoskrnl", "hal", library, "ksguid", "libcntpr"))], check=True)
+                    *(libs[k] for k in libraries)], check=True)
     return binary
 
 
@@ -167,7 +184,11 @@ def main():
     ap.add_argument("--wdk-root", type=Path, default=os.environ.get("WDK_ROOT", Path.home() / ".winsheng_wdk/c"))
     ap.add_argument("--with-tools", action="store_true")
     ap.add_argument("--unsigned", action="store_true", help="Intermediate CI inputs only, sign in assembly")
+    ap.add_argument("--only", choices=("SM8550Perf", "QcomAudio", "QcomPower"),
+                    help="Build one standalone package without the other drivers or bundled tools")
     args = ap.parse_args()
+    if args.only and args.with_tools:
+        ap.error("--only cannot be used with --with-tools")
     for var, exe, prefix in (("WIN_CC", "clang", "opt/llvm/bin"), ("WIN_LLD", "lld-link", "bin"),
                              ("WIN_DLLTOOL", "llvm-dlltool", "opt/llvm/bin")):
         os.environ[var] = tool(var, f"/opt/homebrew/{prefix}/{exe}", exe + "-18", exe)
@@ -190,7 +211,11 @@ def main():
     with tempfile.TemporaryDirectory() as temp:
         work = Path(temp)
         for name, patterns, imports in DRIVERS + [(n, [], []) for n in WDK_DRIVERS]:
+            if args.only and name != args.only:
+                continue
             src = ROOT / "drivers" / SOURCE_DIRS.get(name, name)
+            if name == "SM8550Perf":
+                src = stage_perf(src, work / "perf-src")
             package = "FpcFingerprint" if name == "WinShengFpc" else name
             out = work / package
             out.mkdir()
@@ -207,7 +232,7 @@ def main():
             target = dist / "drivers" / package
             target.mkdir(parents=True, exist_ok=True)
             inf = (src / "kmd" if name == "QcomIris" else src) / f"{name}.inf"
-            shutil.copyfile(inf, target / inf.name)
+            stage_inf(inf, target / inf.name)
             for pe in binaries:
                 stage(pe, target / pe.name)
             if signer:
@@ -217,6 +242,21 @@ def main():
                 err = verify.verify_pkcs7_catalog(target / f"{name}.cat", signer.sha256)
                 if err:
                     raise ValueError(f"{name}: {err}")
+        if args.only:
+            print(f"[OK] Built {args.only} in {dist / 'drivers' / args.only}")
+            return
+        # Android ADB/Fastboot WinUSB driver: binds the in-box winusb.sys;
+        # no project .sys binary. The INF is checked in under drivers/AndroidUsb.
+        adb_dir = dist / "drivers" / "AndroidUsb"
+        adb_dir.mkdir(parents=True, exist_ok=True)
+        stage_inf(ROOT / "drivers/AndroidUsb/AndroidUsb.inf", adb_dir / "AndroidUsb.inf")
+
+        if signer:
+            signer.catalog(adb_dir)
+            err = verify.verify_pkcs7_catalog(adb_dir / "AndroidUsb.cat", signer.sha256)
+            if err:
+                raise ValueError(f"AndroidUsb: {err}")
+
         tools = dist / "tools"
         source = ROOT / "drivers/NovatekTouch/tools"
         for directory, files, origin in (("pen", PEN_FILES, source),
@@ -227,7 +267,7 @@ def main():
         if args.with_tools:
             for exe in verify.NATIVE_TOOLS:
                 stage(user_pe(ROOT / "tools" / Path(exe).with_suffix(".c"), work), tools / exe)
-    print(f"[OK] Built {len(DRIVERS) + len(WDK_DRIVERS)} driver packages in {dist}")
+    print(f"[OK] Built {len(DRIVERS) + len(WDK_DRIVERS) + 1} driver packages in {dist}")
 
 
 if __name__ == "__main__":

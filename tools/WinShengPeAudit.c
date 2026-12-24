@@ -73,7 +73,7 @@ TESTABLE const char *table_error(const Byte *front, const Byte *tail, Lba sector
         alternate > sectors - 1 - (count + 31) / 32)
         return "usable or backup bounds";
     /* Accept standard N-5 backup array OR Xiaomi ABL N-7 (2-sector extended tail) layout */
-    if (alternate < sectors - 5 && (alternate != sectors - 7 || last != sectors - 8 || count != 32))
+    if (alternate < sectors - 5 && (alternate != sectors - 7 || last != sectors - 8))
         return "unrecognized extended backup layout";
     const Byte *entries = front + 2 * Sector;
     if (crc32(entries, count * 128, 0) != read32(primary + 88)) return "primary entry CRC";
@@ -330,6 +330,13 @@ int main(void) {
     /* Xiaomi ABL N-7 backup layout (2-sector extended tail) */
     build_test_gpt(front, tail, N, N - 7, N - 8, 32);
     assert(table_error(front, tail, N) == 0);
+    build_test_gpt(front, tail, N, N - 7, N - 9, 96);
+    assert(table_error(front, tail, N) != 0);
+    build_test_gpt(front, tail, N, N - 7, N - 8, 96);
+    assert(table_error(front, tail, N) == 0);
+    tail[(TailSectors - 7) * Sector + 95 * 128] ^= 1;
+    assert(strcmp(table_error(front, tail, N), "backup array differs") == 0);
+    tail[(TailSectors - 7) * Sector + 95 * 128] ^= 1;
     /* Corrupted pelba (partmgr overwrite pelba=5) must fail */
     put64(front + Sector + 72, 5);
     put32(front + Sector + 16, crc32(front + Sector, 92, 1));

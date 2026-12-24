@@ -256,7 +256,7 @@ goto :usage_err
 
 :usage
 echo Usage: install.bat [options]
-echo   --release-dir ^<dir^>       Path to extracted SharkyWoA-sheng folder
+echo   --release-dir ^<dir^>       Path to extracted Xiaomi Pad 6S Pro folder
 echo   --action install^|update-drivers^|restore-android
 echo                             Action: fresh install, update all drivers + UEFI, or restore stock single-boot Android
 echo   --update-drivers          Shorthand for --action update-drivers ^(update all drivers + UEFI^)
@@ -785,7 +785,7 @@ if defined ISO_PATH if not exist "%ISO_PATH%" (
 if "%DRY_RUN%"=="0" (
     if not exist "%UEFI_IMG%" (
         echo [ERROR] Missing UEFI image: "%UEFI_IMG%"
-        if "%RAM_GB%"=="12" echo         Tip: 12GB RAM UEFI ^(dist\UEFI-sheng-12gb.img^) requires SharkyWoA-sheng v1.0.1+!
+        if "%RAM_GB%"=="12" echo         Tip: 12GB RAM UEFI ^(dist\UEFI-sheng-12gb.img^) requires Xiaomi Pad 6S Pro v1.0.1+!
         call :maybe_pause
         exit /b 1
     )
@@ -1415,7 +1415,7 @@ call :find_release_via_py ""
 if not errorlevel 1 exit /b 0
 
 echo.
-echo [ERROR] SharkyWoA release files were not found next to this script!
+echo [ERROR] Xiaomi Pad 6S Pro release files were not found next to this script!
 echo         Expected layout:
 echo           ^<SharkyWoA-sheng^>\installer\generate_payload.py
 echo           ^<SharkyWoA-sheng^>\installer\gen_dual_gpt.py
@@ -1425,12 +1425,12 @@ echo         Tip: Keep this install.bat inside "SharkyWoA-sheng\installer\", or 
 if "%NON_INTERACTIVE%"=="1" exit /b 1
 echo.
 set "MANUAL_REL="
-set /p "MANUAL_REL=Or paste/drag the extracted SharkyWoA-sheng folder path now: "
+set /p "MANUAL_REL=Or paste/drag the extracted Xiaomi Pad 6S Pro folder path now: "
 if not defined MANUAL_REL exit /b 1
 set "MANUAL_REL=%MANUAL_REL:"=%"
 call :find_release_via_py "%MANUAL_REL%"
 if not errorlevel 1 exit /b 0
-echo [ERROR] Could not find SharkyWoA release files under: "%MANUAL_REL%"
+echo [ERROR] Could not find Xiaomi Pad 6S Pro release files under: "%MANUAL_REL%"
 exit /b 1
 
 :resolve_iso_src_choice
@@ -2375,7 +2375,7 @@ def cmd_inject_pe() -> int:
     gptfix_raw = gptfix.read_bytes()
     missing_gpt_toks = [
         t.decode("ascii")
-        for t in (b"--verify-part", b"--verify-vol", b"--verify-single-boot", b"SINGLE_BOOT_OK=", b"VERIFY_VOL_OK=", b"--find-vol", b"--fix-disk")
+        for t in (b"--verify-part", b"--verify-vol", b"--verify-single-boot", b"SINGLE_BOOT_OK=", b"VERIFY_VOL_OK=", b"--find-vol", b"--fix-disk", b"--install-filter")
         if t not in gptfix_raw
     ]
     if missing_gpt_toks:

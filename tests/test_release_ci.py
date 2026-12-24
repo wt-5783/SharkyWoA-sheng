@@ -155,8 +155,10 @@ class Packaging(Scratch):
     def test_build_matrix(self):
         names = {"FpcFingerprint" if n == "WinShengFpc" else n for n, _, _ in build.DRIVERS}
         names.update(build.WDK_DRIVERS)
-        self.assertEqual(names, set(verify.REQUIRED_DRIVERS) - {"Adreno740", verify.WIFI})
-        self.assertEqual(len(names), 15)
+        self.assertEqual(names | {"Adreno740", verify.WIFI, "AndroidUsb"}, set(verify.REQUIRED_DRIVERS))
+        self.assertEqual(len(names), 16)
+        self.assertEqual(verify.REQUIRED_DRIVER_BINARIES["AndroidUsb"], ())
+        self.assertEqual(verify.REQUIRED_DRIVER_BINARIES["QcomCpuPerf"], ("QcomCpuPerf.sys",))
         self.assertEqual(len(verify.NATIVE_TOOLS), 5)
 
 

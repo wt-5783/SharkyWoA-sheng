@@ -3,7 +3,7 @@
 verify_release_package.py - Authoritative release package gatekeeper for SharkyWoA-sheng.
 
 Enforces before any release archive is shipped:
-  1. All 17 required ARM64 driver packages under dist/drivers/ are present, contain
+  1. All 19 required ARM64 driver packages under dist/drivers/ are present, contain
      syntactically valid non-empty .inf files with [Version], CatalogFile*, and
      [SourceDisksFiles*], every declared catalog and source file (including optional
      source subdirectories) exists, and every mandatory primary driver binary is present
@@ -96,6 +96,8 @@ REQUIRED_DRIVER_BINARIES: dict[str, tuple[str, ...]] = {
     "QcomWcn7850": ("QcomWcn7850.sys",),
     "QcomWcn7850Wifi": ("qcwlanhmt8380.sys", "wlanfw20.mbn", "bdwlan.elf"),
     "SM8550Perf": ("SM8550Perf.sys",),
+    "AndroidUsb": (),
+    "QcomCpuPerf": ("QcomCpuPerf.sys",),
     "ShengKeys": ("ShengKeys.sys",),
     "WinShengGptGuard": ("WinShengGptGuard.sys",),
 }
@@ -1623,7 +1625,7 @@ def verify_package(root: Path, write_sums: bool = False, expected_cert_sha256: s
         else:
             seen_dist_ci[low_ci] = rel_ci
 
-    # 3. Verify all 17 required driver packages (INF structure, catalogs, SourceDisksFiles, primary binaries)
+    # 3. Verify all required driver packages (INF structure, catalogs, SourceDisksFiles, primary binaries)
     drivers_dir = dist / "drivers"
     if drivers_dir.is_dir():
         for child in drivers_dir.iterdir():

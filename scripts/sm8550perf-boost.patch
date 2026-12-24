@@ -1,0 +1,70 @@
+--- a/src/SM8550Perf.c
++++ b/src/SM8550Perf.c
+@@ -148,7 +148,7 @@
+     PVOID          profile_req_reg;
+     ULONG          lut_count[4];
+     ULONG          lut_khz[4][EPSS_MAX_LUT_ENTRIES];
+-    ULONG          best_non_turbo[4];
++    ULONG          best_requestable[4];
+     BOOLEAN        per_core_dcvs[4];
+     volatile ULONG current_level[4];
+     ULONG          lmh_hw_khz[4];
+@@ -263,7 +263,7 @@
+     for (uint32_t d = 0; d < 4; d++) {
+         volatile void *base = ext->epss_va[d];
+         ext->lut_count[d] = 0;
+-        ext->best_non_turbo[d] = 0;
++        ext->best_requestable[d] = 0;
+         ext->per_core_dcvs[d] = FALSE;
+         if (!base) continue;
+         if ((mmio_read32(base, EPSS_REG_ENABLE) & 1U) == 0U) continue;
+@@ -278,10 +278,11 @@
+             ext->lut_khz[d][i] = khz;
+             ext->lut_count[d] = i + 1U;
+             prev_khz = khz;
+-            if (d > 0 && (((row >> 16) & 7U) == 1U)) continue;
++            /* Keep single-core boost rows in the software request range. The
++             * old filter made the X3 software ceiling stop at 2956.8 MHz. */
+             if (khz >= best_khz) { best_khz = khz; best_idx = i; }
+         }
+-        ext->best_non_turbo[d] = best_idx;
++        ext->best_requestable[d] = best_idx;
+     }
+ }
+ 
+@@ -365,7 +366,7 @@
+ 
+         CPU_TZ_STATE *st = &ext->cpu_tz[z];
+         cpu_thermal_step(st, profile, cur, (int32_t)ext->cluster_cool_st[d],
+-                         (int32_t)ext->best_non_turbo[d]);
++                         (int32_t)ext->best_requestable[d]);
+         if (st->trip1_active && active_trip < 2U) active_trip = 2U;
+         else if (st->trip0_active && active_trip < 1U) active_trip = 1U;
+ 
+@@ -453,7 +454,7 @@
+         ULONG need = mainline_l3_khz_for_cluster(d, cur_khz);
+         if (need > req_l3_khz) req_l3_khz = need;
+     }
+-    ULONG best0 = ext->best_non_turbo[0];
++    ULONG best0 = ext->best_requestable[0];
+     ULONG target0 = 0U;
+     for (ULONG i = 0U; i <= best0 && i < ext->lut_count[0]; i++) {
+         target0 = i;
+@@ -465,7 +466,7 @@
+ }
+ 
+ static ULONG compute_domain_max_idx(PERF_EXT *ext, uint32_t d, ULONG ceiling_pct) {
+-    ULONG best = ext->best_non_turbo[d];
++    ULONG best = ext->best_requestable[d];
+     ULONG cool = ext->cluster_cool_st[d];
+     ULONG thermal_max_idx = (cool < best) ? (best - cool) : 0U;
+     ULONG user_max_idx = (best * ceiling_pct) / 100U;
+@@ -583,7 +584,7 @@
+ 
+     for (uint32_t d = 1U; d < 4U; d++) {
+         if (ext->lut_count[d] == 0U) continue;
+-        ULONG best = ext->best_non_turbo[d];
++        ULONG best = ext->best_requestable[d];
+         ULONG max_idx = compute_domain_max_idx(ext, d, ceiling_pct);
+ 
+         ULONG cur_khz = ext->lut_khz[d][ext->current_level[d]];

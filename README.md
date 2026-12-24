@@ -35,6 +35,15 @@ A finger touch wakes the display during Modern Standby (screen off) and continue
 
 Both drivers must be updated together. Contract: `src/WinShengFpcWakeIpc.h`, byte-identical in both repos.
 
+## Automatic bypass charging
+
+Turn on **Auto bypass** below **Flashlight** in Control Center and set a battery threshold from 20% to 100%. When plugged in, the current logic is **request bypass while the battery level is below the threshold, then request normal charging at or above it**. This does not mean bypass starts only after charging up to the threshold. Control Center sends the request through the battery driver. Actual charging behavior still depends on firmware and power-management policy.
+
+- **80% setting**: At 79%, Control Center requests bypass. At 80% or higher, normal charging applies.
+- **100% setting**: Charging can stop even at 60%. **Turn off Auto bypass to keep charging to 100%.**
+
+The driver cancels bypass when the screen is off, the battery level is below 25%, or the battery temperature is below 0°C or at least 42°C. The panel shows the request status and cannot confirm the actual power source.
+
 ## License
 
 Licensed under the **GNU Affero General Public License v3.0 or later (`AGPL-3.0-or-later`)**. See [LICENSE](LICENSE).

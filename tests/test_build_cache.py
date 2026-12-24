@@ -88,11 +88,9 @@ class BuildCache(unittest.TestCase):
                 continue
             with self.subTest(job=job):
                 steps = config["steps"]
-                cache = next(s for s in steps if s.get("id") == "umd")
-                for repo in cache["with"]["repos"].splitlines():
-                    self.assertTrue(any(repo in s.get("run", "") for s in steps[:steps.index(cache)]))
-                for path in cache["with"]["files"].splitlines():
-                    self.assertTrue(path.endswith((".dll", ".json")))
+                for step in steps:
+                    self.assertNotIn("cache", step.get("uses", ""))
+                    self.assertNotIn("steps.umd", step.get("if", ""))
                 gates = [s for s in steps if "VERIFY_" in s.get("run", "")]
                 self.assertTrue(gates)
                 for gate in gates:

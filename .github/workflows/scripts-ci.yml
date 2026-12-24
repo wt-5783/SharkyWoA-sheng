@@ -4,38 +4,28 @@ on:
   push:
     branches: [main]
     paths:
+      - '.gitmodules'
+      - 'components.toml'
       - 'Update-OnTablet.bat'
-      - 'scripts/Update-OnTablet.ps1'
-      - 'scripts/WinShengInit.ps1'
-      - 'installer/install.bat'
-      - 'drivers/NovatekTouch'
-      - '.github/workflows/scripts-ci.yml'
-      - '.github/workflows/release-ci.yml'
-      - '.github/workflows/adreno740-ci.yml'
+      - '.github/workflows/*.yml'
       - '.github/scripts/**'
-      - 'scripts/*.py'
-      - 'installer/*.py'
-      - 'tests/*.py'
-      - 'tests/*.ps1'
+      - 'scripts/**'
+      - 'installer/**'
+      - 'tests/**'
       - 'kit/SM8550Kit'
       - 'drivers/**'
       - 'tools/**'
       - 'uefi/UEFI-sheng'
   pull_request:
     paths:
+      - '.gitmodules'
+      - 'components.toml'
       - 'Update-OnTablet.bat'
-      - 'scripts/Update-OnTablet.ps1'
-      - 'scripts/WinShengInit.ps1'
-      - 'installer/install.bat'
-      - 'drivers/NovatekTouch'
-      - '.github/workflows/scripts-ci.yml'
-      - '.github/workflows/release-ci.yml'
-      - '.github/workflows/adreno740-ci.yml'
+      - '.github/workflows/*.yml'
       - '.github/scripts/**'
-      - 'scripts/*.py'
-      - 'installer/*.py'
-      - 'tests/*.py'
-      - 'tests/*.ps1'
+      - 'scripts/**'
+      - 'installer/**'
+      - 'tests/**'
       - 'kit/SM8550Kit'
       - 'drivers/**'
       - 'tools/**'
@@ -56,20 +46,29 @@ jobs:
           python-version: '3.9'
       - uses: ./.github/scripts/arm64-kit
       - run: |
-          python -m pip install PyYAML
-          python -m py_compile scripts/{assemble_release,build_all_drivers,release_signing,verify_release_package}.py .github/scripts/*.py
+          python -m pip install PyYAML tomli
+          python -m py_compile scripts/*.py installer/*.py .github/scripts/*.py
           python -m unittest discover -s tests -v
-      - name: Test the ShengKeys flashlight with a simulated PM8550
+      - name: Replay peripheral driver tests without hardware
+        run: python tests/run_driver_hosts.py clang-18 --sanitize
+      - name: Check installer and storage helpers without a device
         run: |
-          clang-18 -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all \
-            drivers/QcomPower/tests/test_sheng_torch_host.c -o "$RUNNER_TEMP/test_sheng_torch"
-          "$RUNNER_TEMP/test_sheng_torch"
-      - name: Build and verify signed modular packages on Linux
+          bash -n installer/install.sh
+          python installer/patch_dualboot.py --self-test
+          flags=(-fsanitize=address,undefined -O1 -g -Wall -Wextra -Werror)
+          clang-18 "${flags[@]}" tests/test_uefi_flash_host.c -o /tmp/test_uefi
+          /tmp/test_uefi
+          clang-18 "${flags[@]}" drivers/GptGuard/tests/test_gpt_guard_host.c -o /tmp/test_guard
+          /tmp/test_guard
+          clang-18 "${flags[@]}" -DAUDIT_TEST tools/WinShengPeAudit.c -o /tmp/test_audit
+          /tmp/test_audit
+          clang-18 -fsanitize=address,undefined -O1 -g -fshort-wchar tests/test_gpt_fix_host.c -o /tmp/test_fix
+          /tmp/test_fix
+      # This job also runs on pull requests. It must not need the signing key.
+      - name: Cross-compile and check unsigned ARM64 modules and tools
         run: |
-          cert=$(mktemp -d)
-          trap 'rm -rf "$cert"' EXIT
-          python scripts/build_all_drivers.py --with-tools --wdk-root "$RUNNER_TEMP/wdk/c" \
-            --cert-dir "$cert" --dist-dir "$RUNNER_TEMP/smoke"
+          python scripts/build_all_drivers.py --with-tools --unsigned \
+            --wdk-root "$RUNNER_TEMP/wdk/c" --dist-dir "$RUNNER_TEMP/smoke"
       - run: ccache --show-stats
 
   fork-updater:
@@ -111,6 +110,27 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Check the read-only hardware inventory without sheng devices
+        shell: pwsh
+        run: |
+          $info = & ./scripts/Get-ShengHardware.ps1 -Json | ConvertFrom-Json
+          if (!$info.System -or !$info.Processor -or !$info.CpuFrequency) { throw 'Incomplete inventory' }
+          if ($info.CpuFrequency.SampleCount -ne 0 -or $null -ne $info.CpuFrequency.PrimeRequestMaxMHz) {
+            throw 'Unexpected Prime request on a hosted runner'
+          }
+
+      - name: Verify sheng DDR v7 and hardware field sources
+        shell: pwsh
+        run: ./tests/test_sheng_inventory.ps1
+
+      - name: Test updater source integrity and RAM selection offline
+        shell: pwsh
+        run: ./tests/test_tablet_preflight.ps1
+
+      - name: Test OpenCL updates against in-memory registry views
+        shell: pwsh
+        run: ./tests/test_sheng_opencl_update.ps1
 
       - name: Checkout NovatekTouch submodule for pen & tray tool verification
         shell: pwsh
@@ -256,11 +276,6 @@ jobs:
           }
 
           Write-Host "[PASS] ALL WINDOWS UAC, BAT, PS1, AND PEN/TRAY C# BUILD TESTS PASSED!"
-
-      - name: Verify OpenCL ICD registration updater logic
-        shell: pwsh
-        run: |
-          & "$PWD/tests/test_sheng_opencl_update.ps1"
 
       - name: Upload built pen & tray tools
         uses: actions/upload-artifact@v4

@@ -45,7 +45,7 @@ RESTORE_ONLY_USED=""
 usage() {
   cat <<'EOF'
 Usage: ./install.sh [options]
-  --release-dir <dir>       Path to extracted SharkyWoA-sheng folder (default: auto-detect)
+  --release-dir <dir>       Path to extracted Xiaomi Pad 6S Pro folder (default: auto-detect)
   --action install|update-drivers|restore-android
                             Action: fresh install, update all drivers + UEFI, or restore stock single-boot Android
   --update-drivers          Shorthand for --action update-drivers (update all drivers + UEFI)
@@ -316,7 +316,7 @@ PYEOF
 }
 
 if ! REPO_ROOT="$(resolve_release_root)"; then
-  echo "[ERROR] Compatible SharkyWoA release files for action '$ACTION' were not found!"
+  echo "[ERROR] Compatible Xiaomi Pad 6S Pro release files for action '$ACTION' were not found!"
   echo "        Keep install.sh inside SharkyWoA-sheng/installer/ or pass --release-dir <extracted_folder>."
   exit 1
 fi

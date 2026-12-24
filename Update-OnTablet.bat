@@ -1,6 +1,6 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
-title SharkyWoA-sheng Direct On-Tablet Updater (Xiaomi Pad 6S Pro)
+title Direct On-Tablet Updater (Xiaomi Pad 6S Pro)
 
 set "ROOT_DIR=%~dp0"
 if "%ROOT_DIR:~-1%"=="\" set "ROOT_DIR=%ROOT_DIR:~0,-1%"
@@ -8,7 +8,7 @@ set "PS1=%ROOT_DIR%\scripts\Update-OnTablet.ps1"
 
 if not exist "%PS1%" (
     echo [ERROR] Missing "%PS1%".
-    echo         Please extract the entire SharkyWoA-sheng release ZIP before running Update-OnTablet.bat.
+    echo         Please extract the entire Xiaomi Pad 6S Pro release ZIP before running Update-OnTablet.bat.
     pause
     exit /b 1
 )

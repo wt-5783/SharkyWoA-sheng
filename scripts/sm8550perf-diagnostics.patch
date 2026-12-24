@@ -1,0 +1,184 @@
+--- a/src/SM8550Perf.c
++++ b/src/SM8550Perf.c
+@@ -67,6 +67,20 @@
+ } EPSS_OBSERVATION;
+ typedef struct { ULONG version; EPSS_OBSERVATION cpu[3]; } EPSS_REPORT;
+ _Static_assert(sizeof(EPSS_REPORT) == 100, "EPSS report v1");
++
++/* Diagnostic build. The caller cannot supply a domain, offset or value.
++ * The worker samples INTR_STATUS only on a one-shot request. Never
++ * clear, acknowledge or enable interrupts. Bit 2 may be latched. */
++#define IOCTL_PERF_GET_LUT       0x80006024U
++#define IOCTL_PERF_SAMPLE_IRQ    0x80006028U
++#define EPSS_REG_INTR_STATUS     0x030CU
++typedef struct {
++    ULONG count, per_core, raw[EPSS_MAX_LUT_ENTRIES];
++    EPSS_OBSERVATION sample;
++    ULONG domain_state, intr_status, util, ceiling_khz;
++} EPSS_DETAIL;
++typedef struct { ULONG version; EPSS_DETAIL cpu[3]; } EPSS_DETAILS;
++_Static_assert(sizeof(EPSS_DETAILS) == 652, "EPSS details v1");
+ 
+ #define SYS_INFO_PROC_PERF          8U
+ #define SM8550_MAX_CPUS             8U
+@@ -163,6 +177,8 @@
+     ULONG          lmh_hw_khz[4];
+     KSPIN_LOCK     vote_lock;
+     EPSS_REPORT    report;
++    EPSS_DETAILS   details;
++    ULONG          sample_irq;
+     ULONG          pending_idx[4];
+     BOOLEAN        retried[4];
+     volatile LONG  reset_window;
+@@ -284,11 +300,17 @@
+         if (d > 0U && (mmio_read32(base, EPSS_REG_DCVS_CTRL) & 1U) != 0U) {
+             ext->per_core_dcvs[d] = TRUE;
+         }
++        EPSS_DETAIL *detail = d ? &ext->details.cpu[d - 1U] : NULL;
++        if (detail) detail->per_core = ext->per_core_dcvs[d];
+         ULONG prev_khz = 0, best_idx = 0, best_khz = 0;
+         for (uint32_t i = 0; i < EPSS_MAX_LUT_ENTRIES; i++) {
+             uint32_t row = mmio_read32(base, EPSS_REG_LUT_BASE + i * EPSS_REG_LUT_ROW_SIZE);
+             ULONG khz = epss_lut_khz(row);
+             if (i > 0 && khz == prev_khz) break;
++            if (detail) {
++                detail->raw[i] = row;
++                detail->count = i + 1U;
++            }
+             ext->lut_khz[d][i] = khz;
+             ext->lut_count[d] = i + 1U;
+             prev_khz = khz;
+@@ -465,10 +487,27 @@
+            !__atomic_load_n(&ext->stopping, __ATOMIC_ACQUIRE);
+ }
+ 
++static BOOLEAN epss_request_sample(PERF_EXT *ext) {
++    KIRQL irql = KeAcquireSpinLockRaiseToDpc(&ext->vote_lock);
++    BOOLEAN active = epss_active(ext);
++    if (active) ext->sample_irq = 1U;
++    KeReleaseSpinLock(&ext->vote_lock, irql);
++    return active;
++}
++
++static BOOLEAN epss_take_sample(PERF_EXT *ext) {
++    KIRQL irql = KeAcquireSpinLockRaiseToDpc(&ext->vote_lock);
++    BOOLEAN take = ext->sample_irq && epss_active(ext);
++    ext->sample_irq = 0U;
++    KeReleaseSpinLock(&ext->vote_lock, irql);
++    return take;
++}
++
+ /* Serialize display transitions and the worker. A delayed tick cannot undo parking. */
+ static void vote_epss_level(PERF_EXT *ext, uint32_t domain, ULONG idx) {
+     if (domain >= 4U) return;
+     KIRQL irql = KeAcquireSpinLockRaiseToDpc(&ext->vote_lock);
++    if (!epss_active(ext)) ext->sample_irq = 0U;
+     if (idx == 0U || epss_active(ext)) {
+         write_epss_locked(ext, domain, idx);
+         ext->pending_idx[domain] = 0;
+@@ -523,14 +562,15 @@
+ /* Sample the PREVIOUS request, not the one about to be written. As in
+  * qcom-cpufreq-hw.c, PERF_STATE is an index, DOMAIN_STATE[7:0] an XO
+  * multiplier. A low domain clock alone must NEVER cause a retry. */
+-static void observe_epss(PERF_EXT *ext, ULONG d, ULONG target, ULONG busy) {
++static void observe_epss(PERF_EXT *ext, ULONG d, ULONG target, ULONG busy, BOOLEAN capture) {
+     if (d < 1U || d > 3U || !ext->epss_va[d] || !ext->lut_count[d]) return;
+     KIRQL irql = KeAcquireSpinLockRaiseToDpc(&ext->vote_lock);
+     ULONG prev = ext->current_level[d];
+     if (epss_active(ext) && prev < ext->lut_count[d]) {
+         EPSS_OBSERVATION *o = &ext->report.cpu[d-1];
+         ULONG actual = mmio_read32(ext->epss_va[d], EPSS_REG_PERF_STATE);
+-        ULONG lval = mmio_read32(ext->epss_va[d], EPSS_REG_DOMAIN_STATE) & 0xffU;
++        ULONG state = mmio_read32(ext->epss_va[d], EPSS_REG_DOMAIN_STATE);
++        ULONG lval = state & 0xffU;
+         ULONG top = ext->best_requestable[d];  /* includes turbo rows in sheng */
+         ULONG khz = lval * EPSS_XO_KHZ;
+         if (khz < ext->lut_khz[d][0] || khz > ext->lut_khz[d][top]) khz = 0U;
+@@ -543,6 +583,14 @@
+             if (khz > o->max_seen_khz) o->max_seen_khz = khz;
+         }
+         if (o->readback_khz && actual != prev) o->mismatches++;
++        if (capture) {
++            EPSS_DETAIL *detail = &ext->details.cpu[d-1U];
++            detail->intr_status = mmio_read32(ext->epss_va[d], EPSS_REG_INTR_STATUS);
++            detail->domain_state = state;
++            detail->util = busy;
++            detail->ceiling_khz = ext->lut_khz[d][compute_domain_max_idx(ext, d, ext->user_ceiling_pct)];
++            detail->sample = *o;
++        }
+         ULONG profile = __atomic_load_n(&ext->thermal_profile, __ATOMIC_ACQUIRE);
+         /* Only one reissue per unchanged full-load vote. Reject invalid
+          * samples, cooling, cap changes and mismatches lasting one tick. */
+@@ -660,6 +708,7 @@
+     ext->cluster_util[3] = u3;
+     ext->applied_pct = ceiling_pct;
+ 
++    BOOLEAN capture = epss_take_sample(ext);
+     for (uint32_t d = 1U; d < 4U; d++) {
+         if (ext->lut_count[d] == 0U) continue;
+         ULONG best = ext->best_requestable[d];
+@@ -700,7 +749,7 @@
+         }
+         if (target_idx > max_idx) target_idx = max_idx;
+ 
+-        observe_epss(ext, d, target_idx, eff_u);
++        observe_epss(ext, d, target_idx, eff_u, capture);
+         if (target_idx != ext->current_level[d]) {
+             vote_epss_level(ext, d, target_idx);
+         }
+@@ -1106,6 +1155,9 @@
+                 ext->reset_window = 1;
+                 for (size_t i = 0; i < sizeof(ext->report); i++) ((uint8_t *)&ext->report)[i] = 0;
+                 ext->report.version = 1U;
++                ext->sample_irq = 0U;
++                for (size_t i = 0; i < sizeof(ext->details); i++) ((uint8_t *)&ext->details)[i] = 0;
++                ext->details.version = 1U;
+                 discover_epss_luts(ext);
+                 ext->user_ceiling_pct = 100U;
+                 ext->thermal_zone = 0U;
+@@ -1122,7 +1174,7 @@
+                 profile_start(ext);
+                 /* Seed the boot log before handing the zone state to its sole writer. */
+                 ext->max_temp_mc = update_cluster_stepwise_thermal(ext, ext->thermal_profile);
+-                klog_str(&g_PerfLog, "[SM8550Perf] v2.3.11.0\r\n");
++                klog_str(&g_PerfLog, "[SM8550Perf] v2.3.12.0\r\n");
+                 sample_and_log(ext);
+                 ext->started = TRUE;
+                 {
+@@ -1200,6 +1252,26 @@
+                 o->current_freq_khz[d] = ext->lut_count[d] ? ext->lut_khz[d][ext->current_level[d]] : 0U;
+             }
+             info = sizeof(PERF_STATUS_OUT);
++        } else if (code == IOCTL_PERF_SAMPLE_IRQ) {
++            if (in_len || out_len) st = STATUS_INVALID_PARAMETER;
++            else if (!epss_request_sample(ext)) st = STATUS_DEVICE_NOT_READY;
++        } else if (code == IOCTL_PERF_GET_LUT) {
++            if (in_len) {
++                st = STATUS_INVALID_PARAMETER;
++            } else if (out_len < sizeof(EPSS_DETAILS) || !Irp->AssociatedIrp.SystemBuffer) {
++                st = STATUS_BUFFER_TOO_SMALL;
++            } else {
++                KIRQL irql = KeAcquireSpinLockRaiseToDpc(&ext->vote_lock);
++                if (epss_active(ext)) {
++                    volatile uint8_t *dst = (volatile uint8_t *)Irp->AssociatedIrp.SystemBuffer;
++                    const uint8_t *src = (const uint8_t *)&ext->details;
++                    for (size_t i = 0; i < sizeof(ext->details); ++i) dst[i] = src[i];
++                    info = sizeof(ext->details);
++                } else {
++                    st = STATUS_DEVICE_NOT_READY;
++                }
++                KeReleaseSpinLock(&ext->vote_lock, irql);
++            }
+         } else if (code == IOCTL_PERF_GET_EPSS) {
+             if (out_len < sizeof(EPSS_REPORT) || !Irp->AssociatedIrp.SystemBuffer) {
+                 st = STATUS_BUFFER_TOO_SMALL;
+--- a/SM8550Perf.inf
++++ b/SM8550Perf.inf
+@@ -3,6 +3,6 @@
+ Class       = System
+ ClassGuid   = {4d36e97d-e325-11ce-bfc1-08002be10318}
+ Provider    = %ManufacturerName%
+-DriverVer   = 12/21/2026,2.3.11.0
++DriverVer   = 12/21/2026,2.3.12.0
+ CatalogFile = SM8550Perf.cat
+ PnpLockdown = 1

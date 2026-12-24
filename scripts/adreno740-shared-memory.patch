@@ -1,0 +1,137 @@
+diff --git a/Adreno740.inf b/Adreno740.inf
+index aab3f83..91ad19f 100644
+--- a/Adreno740.inf
++++ b/Adreno740.inf
+@@ -3,7 +3,7 @@ Signature="$WINDOWS NT$"
+ Class=Display
+ ClassGuid={4D36E968-E325-11CE-BFC1-08002BE10318}
+ Provider=%Provider%
+-DriverVer   = 12/22/2026,2.19.23.0
++DriverVer   = 12/23/2026,2.19.26.0
+ CatalogFile=Adreno740.cat
+ PnpLockdown=1
+ 
+@@ -88,11 +88,12 @@ HKR,,OpenGLFlagsWoW,0x00010001,0x00000003
+ HKR,,OpenGLVersion,0x00010001,0x00001000
+ HKR,,OpenGLVersionWoW,0x00010001,0x00001000
+ HKR,,UserModeDriverGUID,0x00000000,"{7B3E2F10-5230-4740-A740-5849414F4D49}"
+-HKR,,HardwareInformation.ChipType,0x00000000,"Adreno 740"
++HKR,,HardwareInformation.ChipType,0x00000000,"Adreno 740 (C510v2)"
+ HKR,,HardwareInformation.AdapterString,0x00000000,"Adreno 740"
+ HKR,,HardwareInformation.DacType,0x00000000,"Integrated RAMDAC"
+ HKR,,HardwareInformation.BiosString,0x00000000,"A740.SHENG.2026"
+-HKR,,HardwareInformation.qwMemorySize,0x000B0001,0x00,0x00,0x00,0x40,0x00,0x00,0x00,0x00
++HKR,,HardwareInformation.MemorySize,0x00000001,0x00,0x00,0x00,0x08
++HKR,,HardwareInformation.qwMemorySize,0x000B0001,0x00,0x00,0x00,0x08,0x00,0x00,0x00,0x00
+ HKLM,"SOFTWARE\Khronos\Vulkan\Drivers","%11%\freedreno_icd.aarch64.json",0x00010001,0
+ HKLM,"SOFTWARE\WOW6432Node\Khronos\Vulkan\Drivers","%16425%\freedreno_icd.x86.json",0x00010001,0
+ HKLM,"SOFTWARE\Khronos\OpenCL\Vendors","%11%\adreno740_opencl.dll",0x00010001,0
+diff --git a/src/a740_dmi.h b/src/a740_dmi.h
+index 0b01fdf..f660e39 100644
+--- a/src/a740_dmi.h
++++ b/src/a740_dmi.h
+@@ -1,8 +1,8 @@
+ #pragma once
+ /* Parse the bounded RawSMBIOSData payload. Accept one populated onboard
+- * onboard device. Never copy arbitrary firmware strings to PnP. */
++ * device on sheng. Never copy arbitrary firmware strings to PnP. */
+ typedef struct {
+-    unsigned int vendor, width, family, platform5x;
++    unsigned int xiaomi, vendor, width, family, platform5x;
+ } A740_DDR_INFO;
+ 
+ static int A740StringMatch(const unsigned char *p, unsigned int n, const char *s)
+@@ -36,6 +36,8 @@ static int A740ReadDmi(const unsigned char *p, unsigned int n, A740_DDR_INFO *ou
+             unsigned int start = i, len;
+             while (i < end && p[i]) ++i;
+             len = i - start;
++            if (r[0] == 2 && r[1] >= 5 && index == r[4])
++                info.xiaomi = A740StringMatch(p+start, len, "Xiaomi");
+             if (r[0] == 11 && A740StringMatch(p+start, len, "Memory: LPDDR5X, 64-bit, onboard"))
+                 info.platform5x = 1;
+             if (mem && index == r[23]) {
+diff --git a/src/adreno740.rc b/src/adreno740.rc
+index ac5fe2c..5e08c9a 100644
+--- a/src/adreno740.rc
++++ b/src/adreno740.rc
+@@ -1,6 +1,6 @@
+ 1 VERSIONINFO
+-FILEVERSION     2,19,23,0
+-PRODUCTVERSION  2,19,23,0
++FILEVERSION     2,19,26,0
++PRODUCTVERSION  2,19,26,0
+ FILEFLAGSMASK   0x3fL
+ FILEFLAGS       0x0L
+ FILEOS          0x40004L
+@@ -13,11 +13,11 @@ BEGIN
+         BEGIN
+             VALUE "CompanyName",      "SharkyWoA\0"
+             VALUE "FileDescription",  "Adreno 740 WDDM 2.7 Kernel-Mode Display & 3D Driver\0"
+-            VALUE "FileVersion",      "2.19.23.0\0"
++            VALUE "FileVersion",      "2.19.26.0\0"
+             VALUE "InternalName",     "Adreno740.sys\0"
+             VALUE "OriginalFilename", "Adreno740.sys\0"
+             VALUE "ProductName",      "Adreno 740 WDDM Driver\0"
+-            VALUE "ProductVersion",   "2.19.23.0\0"
++            VALUE "ProductVersion",   "2.19.26.0\0"
+         END
+     END
+     BLOCK "VarFileInfo"
+diff --git a/src/ddi.c b/src/ddi.c
+index 309633d..cd5cc28 100644
+--- a/src/ddi.c
++++ b/src/ddi.c
+@@ -304,11 +304,12 @@ static VOID A740PublishGpu(A740_ADAPTER *a)
+ #define GPU_STR(id, str) A740SetProperty(a->Pdo, id, DEVPROP_TYPE_STRING, sizeof(str), (PVOID)(str))
+ #define GPU_U32(id, v) A740SetProperty(a->Pdo, id, DEVPROP_TYPE_UINT32, sizeof(ULONG), &(v))
+     GPU_STR(2, L"C510v2");
+-    GPU_STR(3, L"4 nm");
++    GPU_STR(3, L"TSMC 4 nm");
+     GPU_U32(4, sp);
+     GPU_U32(5, chip);
+     GPU_U32(6, reserved);
+     GPU_U32(7, rate);
++    if (dmi.xiaomi) GPU_STR(8, L"Xiaomi");
+ 
+     switch (dmi.vendor) {
+     case 1: GPU_STR(9, L"Micron"); break;
+@@ -735,7 +736,7 @@ static NTSTATUS QueryAdapterInfoInner(const A740_ADAPTER *A, const DXGKARG_QUERY
+         }
+         RtlZeroMemory(gv, Q->OutputDataSize);
+         RtlStringCbCopyW(gv->BiosVersion, sizeof(gv->BiosVersion), L"A740.4001.0018");
+-        RtlStringCbCopyW(gv->GpuArchitecture, sizeof(gv->GpuArchitecture), L"Adreno 740");
++        RtlStringCbCopyW(gv->GpuArchitecture, sizeof(gv->GpuArchitecture), L"Adreno 740 / A7xx Gen 2 C510v2");
+         return STATUS_SUCCESS;
+     }
+     case DXGKQAITYPE_DEVICE_TYPE_CAPS: {
+@@ -2746,7 +2747,7 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
+     NTSTATUS st;
+ 
+     LogOpen();
+-    LogPrint("==== Adreno 740 WDDM 2.7 KMD v2.19.23.0 (rotation hold + shared VSYNC fallback) ====\n");
++    LogPrint("==== Adreno 740 WDDM 2.7 KMD v2.19.26.0 (rotation hold + shared VSYNC fallback) ====\n");
+     LogFlush();
+     MsmInit();
+ 
+diff --git a/tests/test_a740_dmi_host.c b/tests/test_a740_dmi_host.c
+index c6d22e6..ca66014 100644
+--- a/tests/test_a740_dmi_host.c
++++ b/tests/test_a740_dmi_host.c
+@@ -7,7 +7,7 @@ int main(void)
+     unsigned char b[128] = {0};
+     A740_DDR_INFO d = {0};
+     const char strings[] = "DIMM0\0Micron\0";
+-    const char board[] = "Tablet\0";
++    const char board[] = "Xiaomi\0";
+     const char memory[] = "Memory: LPDDR5X, 64-bit, onboard\0";
+     unsigned int n = 8;
+     b[n] = 2; b[n+1] = 5; b[n+4] = 1; n += 5;
+@@ -19,7 +19,7 @@ int main(void)
+     memcpy(b+n,strings,sizeof(strings)); n += sizeof(strings);
+     b[4] = (unsigned char)(n-8);
+     assert(A740ReadDmi(b,n,&d));
+-    assert(d.vendor == 1 && d.width == 64 && d.family == 35 && d.platform5x);
++    assert(d.xiaomi && d.vendor == 1 && d.width == 64 && d.family == 35 && d.platform5x);
+     assert(!A740ReadDmi(NULL,n,&d));
+     assert(!A740ReadDmi(b,n,NULL));
+     for (unsigned int i = 8; i < n; i++) {

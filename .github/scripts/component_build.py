@@ -52,8 +52,14 @@ def iris_cached_step(body):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("component", choices=RECIPES)
+    parser.add_argument("--gold-idle-12gb", action="store_true")
     args = parser.parse_args()
     source, env, steps = recipe(args.component)
+    if args.gold_idle_12gb:
+        if args.component != "uefi" or os.environ.get("SHENG_SGVR_INSTALLER") != "1":
+            parser.error("Gold idle requires the 12 GiB UEFI installer layout")
+        from gold_idle import trial_recipe
+        steps[-1] = ("Build and check experimental 12 GiB image", trial_recipe(steps[-1][1]))
     work = Path(os.environ["RUNNER_TEMP"]) / args.component
     # UEFI's checkout uses path: winuefi. The other workflows run at repo root.
     dest = work / "winuefi" if args.component == "uefi" else work

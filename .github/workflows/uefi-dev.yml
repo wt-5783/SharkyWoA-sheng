@@ -1,0 +1,47 @@
+name: UEFI dev build
+
+on:
+  workflow_dispatch:
+    inputs:
+      installer_layout:
+        description: Include the installer's DDR inventory, 128 MiB SGVR and CPU feedback
+        type: boolean
+        default: false
+      gold_idle_12gb:
+        description: Experimental 12 GiB CPU3-6 power collapse with installer layout (wake may fail)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build-uefi:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          token: ${{ secrets.SUBMODULES_TOKEN || github.token }}
+          persist-credentials: false
+      - name: Build ACPI, BootShim and Mu-Silicium DEBUG
+        env:
+          SHENG_SGVR_INSTALLER: ${{ (inputs.installer_layout || inputs.gold_idle_12gb) && '1' || '0' }}
+          GOLD_IDLE: ${{ inputs.gold_idle_12gb && '1' || '0' }}
+        run: |
+          sudo apt-get update && sudo apt-get install -y python3-yaml
+          args=()
+          if [[ "$GOLD_IDLE" == 1 ]]; then args+=(--gold-idle-12gb); fi
+          /usr/bin/python3 .github/scripts/component_build.py uefi "${args[@]}"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !inputs.gold_idle_12gb }}
+        with:
+          name: uefi-sheng-artifacts
+          path: ${{ runner.temp }}/uefi/out_uefi/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: inputs.gold_idle_12gb
+        with:
+          name: experimental-gold-idle-12gb
+          path: ${{ runner.temp }}/uefi/out_idle/
+          if-no-files-found: error
