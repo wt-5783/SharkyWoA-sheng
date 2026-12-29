@@ -30,7 +30,9 @@ if ! git merge-base --is-ancestor "$sha" HEAD; then
   fi
   # Resolve only the known fork URL rewrite. Never discard custom edits.
   normalize_modules() {
-    git show "$1:.gitmodules" | sed 's|url = \.\./|url = https://github.com/SharkyWoA/|'
+    git show "$1:.gitmodules" | sed \
+      -e 's|url = \.\./|url = https://github.com/SharkyWoA/|' \
+      -e 's|url = https://github\.com/ZnCl2-Juenfy/|url = https://github.com/SharkyWoA/|'
   }
   if normalize_modules "$base" | cmp -s - <(git show HEAD:.gitmodules); then
     normalize_modules "$sha" > .gitmodules
